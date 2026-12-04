@@ -1,0 +1,56 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getDb, type DbPool } from './client.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export function getMigrationsDir(): string {
+  return path.resolve(__dirname, '../../../../db/migrations');
+}
+
+export async function runMigrations(db: DbPool, migrationsDir = getMigrationsDir()): Promise<string[]> {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      filename VARCHAR(255) PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  const files = (await fs.readdir(migrationsDir))
+    .filter((f) => f.endsWith('.sql'))
+    .sort((a, b) => a.localeCompare(b));
+
+  const appliedRes = await db.query<{ filename: string }>('SELECT filename FROM schema_migrations');
+  const applied = new Set(appliedRes.rows.map((r) => r.filename));
+  const newlyApplied: string[] = [];
+
+  for (const file of files) {
+    if (applied.has(file)) continue;
+    const sql = await fs.readFile(path.join(migrationsDir, file), 'utf-8');
+    await db.withTransaction(async (tx) => {
+      await tx.query(sql);
+      await tx.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [file]);
+    });
+    newlyApplied.push(file);
+  }
+
+  return newlyApplied;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const db = getDb();
+  runMigrations(db)
+    .then((applied) => {
+      console.log(
+        applied.length > 0
+          ? `Applied migrations: ${applied.join(', ')}`
+          : 'Database schema is already up to date.',
+      );
+    })
+    .catch((err) => {
+      console.error('Migration failed:', err);
+      process.exitCode = 1;
+    })
+    .finally(() => db.close());
+}

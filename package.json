@@ -1,0 +1,24 @@
+{
+  "name": "yrc-sys-2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "YRC SYS 2.0 — Youth Red Cross Management System for Kristu Jayanti University (KJU), Bengaluru",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c red,yellow \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "npm --workspace=@yrc/api run dev",
+    "dev:web": "npm --workspace=@yrc/web run dev",
+    "build": "npm --workspace=@yrc/shared run build && npm --workspace=@yrc/api run build && npm --workspace=@yrc/web run build",
+    "db:migrate": "npm --workspace=@yrc/api run db:migrate",
+    "db:seed": "npm --workspace=@yrc/api run db:seed",
+    "test": "npm --workspace=@yrc/api run test",
+    "typecheck": "npm --workspace=@yrc/shared run build && npm --workspace=@yrc/api run typecheck && npm --workspace=@yrc/web run typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,166 @@
+import { z } from 'zod';
+
+export const INSTITUTION_NAME = 'Kristu Jayanti University (KJU), Bengaluru' as const;
+export const SYSTEM_NAME = 'YRC SYS 2.0' as const;
+
+export const ROLES = {
+  SUPER_ADMIN: 'SUPER_ADMIN',
+  DEPARTMENT_ADMIN: 'DEPARTMENT_ADMIN',
+  DEPARTMENT_LEADER: 'DEPARTMENT_LEADER',
+  JOINT_SECRETARY: 'JOINT_SECRETARY',
+  VOLUNTEER: 'VOLUNTEER',
+} as const;
+
+export type RoleCode = (typeof ROLES)[keyof typeof ROLES];
+
+export const PERMISSIONS = {
+  USERS_MANAGE: 'users:manage',
+  DEPARTMENTS_CREATE_EDIT: 'departments:create_edit',
+  DEPARTMENTS_VIEW_ALL: 'departments:view_all',
+  DEPARTMENTS_MANAGE_ASSIGNED: 'departments:manage_assigned',
+  VOLUNTEERS_VIEW_ALL: 'volunteers:view_all',
+  VOLUNTEERS_VIEW_DEPT: 'volunteers:view_dept',
+  VOLUNTEERS_CREATE_EDIT_DEPT: 'volunteers:create_edit_dept',
+  VOLUNTEERS_SELF_PROFILE_EDIT: 'volunteers:self_profile_edit',
+  BATCHES_MANAGE: 'batches:manage',
+  BATCHES_ASSIGN_VOLUNTEERS: 'batches:assign_volunteers',
+  EVENTS_CREATE_UNIVERSITY: 'events:create_university',
+  EVENTS_CREATE_DEPARTMENT: 'events:create_department',
+  EVENTS_MANAGE_CATEGORIES: 'events:manage_categories',
+  EVENTS_COORDINATE: 'events:coordinate',
+  EVENTS_REGISTER_SELF: 'events:register_self',
+  ATTENDANCE_SCAN_QR: 'attendance:scan_qr',
+  ATTENDANCE_MANUAL_MARK: 'attendance:manual_mark',
+  ATTENDANCE_CORRECT_AUDIT: 'attendance:correct_audit',
+  CERTIFICATES_SUBMIT: 'certificates:submit',
+  CERTIFICATES_VERIFY: 'certificates:verify',
+  ELIGIBILITY_CONFIGURE_RULES: 'eligibility:configure_rules',
+  ELIGIBILITY_VIEW_BREAKDOWN: 'eligibility:view_breakdown',
+  ELIGIBILITY_VIEW_OWN: 'eligibility:view_own',
+  ANNOUNCEMENTS_PUBLISH_UNIVERSITY: 'announcements:publish_university',
+  ANNOUNCEMENTS_PUBLISH_DEPARTMENT: 'announcements:publish_department',
+  REPORTS_EXPORT_UNIVERSITY: 'reports:export_university',
+  REPORTS_EXPORT_DEPARTMENT: 'reports:export_department',
+  SETTINGS_MANAGE: 'settings:manage',
+  AUDIT_LOGS_VIEW: 'audit_logs:view',
+} as const;
+
+export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
+
+export const loginSchema = z.object({
+  email: z.string().trim().email('Valid institutional or registered email required'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+});
+
+export const selfRegisterVolunteerSchema = z.object({
+  fullName: z.string().trim().min(2).max(150),
+  registrationNumber: z.string().trim().min(4).max(50).regex(/^[A-Za-z0-9_-]+$/, 'Alphanumeric registration number required'),
+  departmentId: z.string().uuid('Select a valid department'),
+  course: z.string().trim().min(2).max(120),
+  batchId: z.string().uuid('Select a valid academic batch'),
+  email: z.string().trim().email(),
+  mobileNumber: z.string().trim().min(10).max(20),
+  gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+});
+
+export const createDepartmentSchema = z.object({
+  code: z.string().trim().min(2).max(30).toUpperCase(),
+  name: z.string().trim().min(2).max(150),
+  description: z.string().trim().max(500).optional(),
+});
+
+export const createBatchSchema = z.object({
+  batchCode: z.string().trim().min(2).max(30),
+  name: z.string().trim().min(2).max(100),
+  startYear: z.number().int().min(2020).max(2100),
+  endYear: z.number().int().min(2020).max(2105),
+  totalSemesters: z.number().int().min(1).max(8).default(4),
+  initialSemesterNumber: z.number().int().min(1).max(8).default(1),
+});
+
+export const createEventSchema = z.object({
+  title: z.string().trim().min(3).max(200),
+  description: z.string().trim().min(10).max(4000),
+  categoryId: z.string().uuid(),
+  departmentId: z.string().uuid().nullable().optional(),
+  eventDate: z.string().datetime({ offset: true }).or(z.string().min(8)),
+  endDate: z.string().optional().nullable(),
+  location: z.string().trim().min(2).max(200),
+  isCompulsory: z.boolean().default(false),
+  maxParticipants: z.number().int().positive().nullable().optional(),
+  creditsWeight: z.number().int().min(1).max(5).default(1),
+  status: z.enum(['DRAFT', 'PUBLISHED']).default('DRAFT'),
+  participatingDepartmentIds: z.array(z.string().uuid()).default([]),
+  coordinatorUserIds: z.array(z.string().uuid()).default([]),
+  batchSemesterMappings: z
+    .array(
+      z.object({
+        batchId: z.string().uuid(),
+        semesterId: z.string().uuid(),
+      }),
+    )
+    .min(1, 'Select at least one batch-semester mapping'),
+});
+
+export const markQrAttendanceSchema = z.object({
+  eventId: z.string().uuid(),
+  qrTokenOrRegNo: z.string().trim().min(3).max(150),
+  deviceInfo: z.string().max(255).optional(),
+});
+
+export const markManualAttendanceSchema = z.object({
+  eventId: z.string().uuid(),
+  volunteerId: z.string().uuid(),
+  status: z.enum(['PRESENT', 'EXCUSED']).default('PRESENT'),
+  notes: z.string().trim().max(500).optional(),
+});
+
+export const correctAttendanceSchema = z.object({
+  status: z.enum(['PRESENT', 'EXCUSED', 'REVOKED']),
+  reason: z.string().trim().min(5, 'Audit reason must be at least 5 characters').max(500),
+});
+
+export const creditRequirementSchema = z.object({
+  name: z.string().trim().min(3).max(150),
+  batchSemesterId: z.string().uuid(),
+  minApprovedActivities: z.number().int().min(0).max(20),
+  requireIcrcCertificate: z.boolean(),
+  rules: z
+    .array(
+      z.object({
+        ruleType: z.enum(['MIN_ACTIVITIES', 'REQUIRED_CATEGORY', 'CERTIFICATE_REQUIRED', 'COMPULSORY_EVENTS']),
+        categoryId: z.string().uuid().nullable().optional(),
+        certificateType: z.string().max(50).nullable().optional(),
+        thresholdValue: z.number().int().min(1).default(1),
+        description: z.string().trim().min(3).max(300),
+      }),
+    )
+    .optional()
+    .default([]),
+});
+
+export const createAnnouncementSchema = z.object({
+  title: z.string().trim().min(3).max(200),
+  content: z.string().trim().min(5).max(4000),
+  scope: z.enum(['UNIVERSITY', 'DEPARTMENT', 'BATCH', 'EVENT']),
+  scheduledAt: z.string().optional(),
+  expiresAt: z.string().nullable().optional(),
+  isPublished: z.boolean().default(true),
+  departmentIds: z.array(z.string().uuid()).optional().default([]),
+  batchIds: z.array(z.string().uuid()).optional().default([]),
+  eventIds: z.array(z.string().uuid()).optional().default([]),
+});
+
+export interface AuthenticatedUser {
+  id: string;
+  email: string;
+  fullName: string;
+  role: RoleCode;
+  roleName: string;
+  permissions: string[];
+  departmentIds: string[];
+  departmentNames: string[];
+  volunteerId: string | null;
+  status: string;
+}

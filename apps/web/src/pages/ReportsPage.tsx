@@ -1,0 +1,152 @@
+import React, { useEffect, useState } from 'react';
+import * as XLSX from 'xlsx';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import { BarChart3, Download, FileSpreadsheet, FileText } from 'lucide-react';
+import { api, apiRequest } from '../lib/api';
+import { GlassCard, PageHeader, btnPrimaryCls, btnSecondaryCls, inputCls } from '../components/ui/GlassUI';
+
+const REPORT_LIST = [
+  { id: 'volunteer-directory', label: 'Volunteer Directory' },
+  { id: 'department-counts', label: 'Department-wise Volunteer Count' },
+  { id: 'event-participation', label: 'Event Participation' },
+  { id: 'attendance', label: 'Attendance Report' },
+  { id: 'semester-eligibility', label: 'Semester Credit Eligibility' },
+  { id: 'certificate-completion', label: 'Certificate Completion' },
+  { id: 'batch-performance', label: 'Batch-wise Performance' },
+  { id: 'department-performance', label: 'Department-wise Performance' },
+];
+
+export function ReportsPage() {
+  const [reportType, setReportType] = useState(REPORT_LIST[0].id);
+  const [reportData, setReportData] = useState<{
+    title: string;
+    columns: string[];
+    rows: Record<string, unknown>[];
+  } | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setLoading(true);
+    api
+      .get<{ title: string; columns: string[]; rows: Record<string, unknown>[] }>(`/reports/${reportType}`)
+      .then(setReportData)
+      .finally(() => setLoading(false));
+  }, [reportType]);
+
+  const exportCsv = async () => {
+    const res = await apiRequest<Response>(`/reports/${reportType}?format=csv`, { raw: true });
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kju-yrc-${reportType}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportExcel = () => {
+    if (!reportData) return;
+    const ws = XLSX.utils.json_to_sheet(reportData.rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'YRC Report');
+    XLSX.writeFile(wb, `kju-yrc-${reportType}.xlsx`);
+  };
+
+  const exportPdf = () => {
+    if (!reportData) return;
+    const doc = new jsPDF({ orientation: 'landscape' });
+    doc.setFontSize(14);
+    doc.setTextColor(200, 16, 46);
+    doc.text('Kristu Jayanti University (KJU), Bengaluru — Youth Red Cross', 14, 15);
+    doc.setFontSize(11);
+    doc.setTextColor(40, 40, 40);
+    doc.text(reportData.title, 14, 22);
+    doc.setFontSize(8);
+    doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 27);
+
+    autoTable(doc, {
+      startY: 32,
+      head: [reportData.columns],
+      body: reportData.rows.map((r) => reportData.columns.map((c) => String(r[c] ?? ''))),
+      headStyles: { fillColor: [200, 16, 46] },
+      styles: { fontSize: 8 },
+    });
+    doc.save(`kju-yrc-${reportType}.pdf`);
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Institutional Reports & Analytics"
+        subtitle="Role-scoped downloadable institutional reports in Excel, CSV, and PDF formats"
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={exportCsv} disabled={!reportData} className={btnSecondaryCls}>
+              <Download className="w-4 h-4" /> CSV
+            </button>
+            <button type="button" onClick={exportExcel} disabled={!reportData} className={btnSecondaryCls}>
+              <FileSpreadsheet className="w-4 h-4 text-emerald-400" /> Excel (.xlsx)
+            </button>
+            <button type="button" onClick={exportPdf} disabled={!reportData} className={btnPrimaryCls}>
+              <FileText className="w-4 h-4" /> PDF Report
+            </button>
+          </div>
+        }
+      />
+
+      <GlassCard className="flex flex-wrap items-center gap-3">
+        <BarChart3 className="w-4 h-4 text-[#FB7185]" />
+        <select value={reportType} onChange={(e) => setReportType(e.target.value)} className={`${inputCls} max-w-md`}>
+          {REPORT_LIST.map((r) => (
+            <option key={r.id} value={r.id} className="bg-zinc-900">
+              {r.label}
+            </option>
+          ))}
+        </select>
+        {reportData && (
+          <span className="text-xs font-mono text-zinc-400 ml-auto">
+            {reportData.rows.length} record(s)
+          </span>
+        )}
+      </GlassCard>
+
+      <GlassCard className="overflow-hidden p-0">
+        {loading || !reportData ? (
+          <div className="p-8 text-center text-zinc-500 text-sm">Loading institutional report...</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-white/[0.04] text-zinc-400 uppercase tracking-wider border-b border-white/10">
+                <tr>
+                  {reportData.columns.map((col) => (
+                    <th key={col} className="px-4 py-3 whitespace-nowrap">{col}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {reportData.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={Math.max(1, reportData.columns.length)} className="px-4 py-8 text-center text-zinc-500">
+                      No data available for this report in your authorized scope.
+                    </td>
+                  </tr>
+                ) : (
+                  reportData.rows.map((row, idx) => (
+                    <tr key={idx} className="hover:bg-white/[0.03]">
+                      {reportData.columns.map((col) => (
+                        <td key={col} className="px-4 py-3 text-zinc-200 whitespace-nowrap">
+                          {String(row[col] ?? '—')}
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </GlassCard>
+    </div>
+  );
+}

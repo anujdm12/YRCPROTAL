@@ -1,0 +1,41 @@
+import dotenv from 'dotenv';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
+dotenv.config();
+
+const isProd = process.env.NODE_ENV === 'production';
+
+function getRequiredOrDevSecret(name: string, fallback: string): string {
+  const val = process.env[name];
+  if (val && val.length >= 24) return val;
+  if (isProd) {
+    throw new Error(`Security configuration error: ${name} must be set (min 24 chars) in production.`);
+  }
+  return fallback;
+}
+
+export const env = {
+  nodeEnv: process.env.NODE_ENV ?? 'development',
+  isProd,
+  port: Number(process.env.PORT ?? 4000),
+  institutionName: 'Kristu Jayanti University (KJU), Bengaluru' as const,
+  clientOrigin: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
+  databaseUrl: process.env.DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5432/yrc_sys_2',
+  databaseSsl: process.env.DATABASE_SSL === 'true',
+  jwtAccessSecret: getRequiredOrDevSecret(
+    'JWT_ACCESS_SECRET',
+    'dev-only-yrc-kju-access-secret-do-not-use-in-production-2026',
+  ),
+  jwtRefreshSecret: getRequiredOrDevSecret(
+    'JWT_REFRESH_SECRET',
+    'dev-only-yrc-kju-refresh-secret-do-not-use-in-production-2026',
+  ),
+  jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN ?? '15m',
+  jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '7d',
+  cookieSecure: process.env.COOKIE_SECURE === 'true' || isProd,
+  uploadDir: process.env.UPLOAD_DIR ?? path.resolve(__dirname, '../../../../uploads'),
+  maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 5),
+};

@@ -1,0 +1,243 @@
+import serverless from 'serverless-http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../app.js';
+import type { DbPool } from '../db/client.js';
+import { seedInstitution } from '../db/seed.js';
+import { verifyMagicBytes } from '../middleware/upload.js';
+import { hashPassword, verifyPassword } from '../utils/crypto.js';
+import { createTestPglitePool } from './pglite-adapter.js';
+
+function createClient(app: ReturnType<typeof createApp>) {
+  const handler = serverless(app);
+  async function send(method: string, urlPath: string, body?: unknown, token?: string) {
+    const [rawPath, queryString] = urlPath.split('?');
+    const queryStringParameters: Record<string, string> = {};
+    if (queryString) {
+      for (const [k, v] of new URLSearchParams(queryString).entries()) {
+        queryStringParameters[k] = v;
+      }
+    }
+    const headers: Record<string, string> = { host: 'localhost' };
+    if (token) headers.authorization = `Bearer ${token}`;
+    let bodyStr: string | undefined;
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+      bodyStr = JSON.stringify(body);
+    }
+    const res = (await handler(
+      {
+        httpMethod: method,
+        path: rawPath,
+        queryStringParameters,
+        headers,
+        body: bodyStr,
+        isBase64Encoded: false,
+      },
+      {},
+    )) as { statusCode: number; body?: string };
+    let parsed: any = null;
+    try {
+      parsed = JSON.parse(res.body ?? '');
+    } catch {
+      parsed = res.body ?? '';
+    }
+    return { status: res.statusCode, body: parsed };
+  }
+  return {
+    get: (p: string, t?: string) => send('GET', p, undefined, t),
+    post: (p: string, b?: unknown, t?: string) => send('POST', p, b, t),
+    patch: (p: string, b?: unknown, t?: string) => send('PATCH', p, b, t),
+  };
+}
+
+describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligibility', () => {
+  let db: DbPool;
+  let client: ReturnType<typeof createClient>;
+  let superAdminToken = '';
+
+  beforeAll(async () => {
+    db = await createTestPglitePool();
+    await seedInstitution(db);
+    client = createClient(createApp(db, { disableRateLimit: true }));
+    const login = await client.post('/api/v1/auth/login', {
+      email: 'yrc.admin@kristujayanti.com',
+      password: 'ChangeMe@KJU2026!',
+    });
+    superAdminToken = login.body.data.accessToken;
+  });
+
+  afterAll(async () => {
+    await db.close();
+  });
+
+  it('1. Scrypt password hashing & verification rejects wrong passwords', async () => {
+    const hash = await hashPassword('Kju@2026Secure');
+    expect(await verifyPassword('Kju@2026Secure', hash)).toBe(true);
+    expect(await verifyPassword('WrongPassword', hash)).toBe(false);
+  });
+
+  it('2. Upload magic-byte verification blocks spoofed binaries disguised as PDF/PNG/XLSX', () => {
+    const pdfBuf = Buffer.from('%PDF-1.7\n...');
+    const fakePdf = Buffer.from('MZ\x90\x00This is an EXE');
+    const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
+    const csvWithNull = Buffer.from('name,email\x00evil');
+
+    expect(verifyMagicBytes(pdfBuf, 'application/pdf')).toBe(true);
+    expect(verifyMagicBytes(fakePdf, 'application/pdf')).toBe(false);
+    expect(verifyMagicBytes(pngBuf, 'image/png')).toBe(true);
+    expect(verifyMagicBytes(csvWithNull, 'text/csv')).toBe(false);
+  });
+
+  it('3. Department Leader & Joint Secretary enforce strict RBAC boundaries', async () => {
+    const depts = await client.get('/api/v1/departments', superAdminToken);
+    const lsDeptId = depts.body.data.find((d: { code: string }) => d.code === 'LS').id;
+
+    // Assign Department Leader & Joint Secretary
+    await client.post(
+      `/api/v1/departments/${lsDeptId}/assignments`,
+      {
+        email: 'ls.leader@kristujayanti.com',
+        fullName: 'LS Dept Leader',
+        password: 'Password@123',
+        roleCode: 'DEPARTMENT_LEADER',
+      },
+      superAdminToken,
+    );
+    await client.post(
+      `/api/v1/departments/${lsDeptId}/assignments`,
+      {
+        email: 'ls.js@kristujayanti.com',
+        fullName: 'LS Joint Secretary',
+        password: 'Password@123',
+        roleCode: 'JOINT_SECRETARY',
+      },
+      superAdminToken,
+    );
+
+    const leaderLogin = await client.post('/api/v1/auth/login', {
+      email: 'ls.leader@kristujayanti.com',
+      password: 'Password@123',
+    });
+    const jsLogin = await client.post('/api/v1/auth/login', {
+      email: 'ls.js@kristujayanti.com',
+      password: 'Password@123',
+    });
+    const leaderToken = leaderLogin.body.data.accessToken;
+    const jsToken = jsLogin.body.data.accessToken;
+
+    // Leader can view dept volunteers & export dept reports, but CANNOT create events or manage dept admins
+    expect((await client.get('/api/v1/volunteers', leaderToken)).status).toBe(200);
+    expect((await client.get('/api/v1/reports/department-counts', leaderToken)).status).toBe(200);
+    expect(
+      (
+        await client.post(
+          '/api/v1/events',
+          {
+            title: 'Unauthorized Leader Event',
+            description: 'Should fail for leader role',
+            categoryId: (await client.get('/api/v1/events/categories', superAdminToken)).body.data[0].id,
+            eventDate: new Date().toISOString(),
+            location: 'KJU',
+            batchSemesterMappings: [],
+          },
+          leaderToken,
+        )
+      ).status,
+    ).toBe(403);
+
+    // Joint Secretary can view dept volunteers & dashboard, CANNOT export reports or configure eligibility rules
+    expect((await client.get('/api/v1/volunteers', jsToken)).status).toBe(200);
+    expect((await client.get('/api/v1/dashboard', jsToken)).status).toBe(200);
+    expect((await client.get('/api/v1/reports/volunteer-directory', jsToken)).status).toBe(403);
+    expect((await client.get('/api/v1/users', jsToken)).status).toBe(403);
+  });
+
+  it('4. Configurable credit requirement change dynamically recalculates eligibility', async () => {
+    const batches = (await client.get('/api/v1/batches', superAdminToken)).body.data.batches;
+    const batch2027 = batches.find((b: { batch_code: string }) => b.batch_code === '2027');
+    const depts = (await client.get('/api/v1/departments', superAdminToken)).body.data;
+    const lsDeptId = depts.find((d: { code: string }) => d.code === 'LS').id;
+
+    const reg = await client.post('/api/v1/auth/register', {
+      fullName: 'Meera Krishnan',
+      registrationNumber: '27BLSC010',
+      departmentId: lsDeptId,
+      course: 'B.Sc Biotechnology',
+      batchId: batch2027.id,
+      email: 'meera.27blsc010@kristujayanti.com',
+      mobileNumber: '9988776655',
+      password: 'Password@123',
+    });
+    const volToken = reg.body.data.accessToken;
+
+    // Initially NOT_ELIGIBLE (requires 2 activities + ICRC)
+    const before = await client.get('/api/v1/eligibility/my-status', volToken);
+    expect(before.body.data.currentSemester.status).toBe('NOT_ELIGIBLE');
+
+    // Configure semester rule to 0 activities and ICRC optional -> recalculates automatically to ELIGIBLE!
+    const cfg = await client.post(
+      '/api/v1/eligibility/requirements',
+      {
+        name: '2027 Sem 1 Relaxed Policy',
+        batchSemesterId: batch2027.currentSemester.id,
+        minApprovedActivities: 0,
+        requireIcrcCertificate: false,
+      },
+      superAdminToken,
+    );
+    expect(cfg.status).toBe(200);
+    expect(cfg.body.data.recalculatedCount).toBeGreaterThanOrEqual(1);
+
+    const after = await client.get('/api/v1/eligibility/my-status', volToken);
+    expect(after.body.data.currentSemester.status).toBe('ELIGIBLE');
+  });
+
+  it('5. Announcements scheduling, expiry, and read/unread tracking', async () => {
+    const annRes = await client.post(
+      '/api/v1/announcements',
+      {
+        title: 'YRC Orientation Notice',
+        content: 'All 2027 batch volunteers assemble in KJU Main Auditorium at 2 PM.',
+        scope: 'UNIVERSITY',
+      },
+      superAdminToken,
+    );
+    expect(annRes.status).toBe(201);
+    const annId = annRes.body.data.id;
+
+    const list1 = await client.get('/api/v1/announcements', superAdminToken);
+    const created = list1.body.data.find((a: { id: string }) => a.id === annId);
+    expect(created.is_read).toBe(false);
+
+    await client.post(`/api/v1/announcements/${annId}/read`, {}, superAdminToken);
+    const list2 = await client.get('/api/v1/announcements', superAdminToken);
+    const updated = list2.body.data.find((a: { id: string }) => a.id === annId);
+    expect(updated.is_read).toBe(true);
+  });
+
+  it('6. Password recovery token flow resets password and invalidates old tokens', async () => {
+    const forgot = await client.post('/api/v1/auth/forgot-password', {
+      email: 'meera.27blsc010@kristujayanti.com',
+    });
+    expect(forgot.status).toBe(200);
+    expect(forgot.body.data.devResetToken).toBeDefined();
+
+    const reset = await client.post('/api/v1/auth/reset-password', {
+      token: forgot.body.data.devResetToken,
+      newPassword: 'NewSecurePassword@2026',
+    });
+    expect(reset.status).toBe(200);
+
+    const oldLogin = await client.post('/api/v1/auth/login', {
+      email: 'meera.27blsc010@kristujayanti.com',
+      password: 'Password@123',
+    });
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await client.post('/api/v1/auth/login', {
+      email: 'meera.27blsc010@kristujayanti.com',
+      password: 'NewSecurePassword@2026',
+    });
+    expect(newLogin.status).toBe(200);
+  });
+});

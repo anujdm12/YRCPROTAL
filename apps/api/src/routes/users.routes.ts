@@ -1,0 +1,207 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { PERMISSIONS } from '@yrc/shared';
+import { requireAuth, requirePermission } from '../middleware/auth.js';
+import { recordAuditLog } from '../utils/audit.js';
+import { hashPassword } from '../utils/crypto.js';
+import { AppError, asyncHandler } from '../utils/errors.js';
+
+export const usersRouter = Router();
+
+usersRouter.use(requireAuth, requirePermission(PERMISSIONS.USERS_MANAGE));
+
+usersRouter.get(
+  '/',
+  asyncHandler(async (req, res) => {
+    const search = (req.query.search as string | undefined)?.trim() ?? '';
+    const roleFilter = (req.query.role as string | undefined)?.trim() ?? '';
+    const statusFilter = (req.query.status as string | undefined)?.trim() ?? '';
+
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (search) {
+      params.push(`%${search}%`);
+      where.push(`(u.full_name ILIKE $${params.length} OR u.email ILIKE $${params.length})`);
+    }
+    if (roleFilter) {
+      params.push(roleFilter);
+      where.push(`r.code = $${params.length}`);
+    }
+    if (statusFilter) {
+      params.push(statusFilter);
+      where.push(`u.status = $${params.length}`);
+    }
+
+    const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const rows = await req.db.query(
+      `SELECT u.id, u.email, u.full_name, u.status, u.last_login_at, u.created_at,
+              r.id AS role_id, r.code AS role_code, r.name AS role_name,
+              COALESCE(
+                JSON_AGG(
+                  DISTINCT JSONB_BUILD_OBJECT('departmentId', d.id, 'departmentName', d.name, 'departmentCode', d.code)
+                ) FILTER (WHERE da.id IS NOT NULL AND da.is_active = TRUE),
+                '[]'::json
+              ) AS departments
+       FROM users u
+       JOIN roles r ON r.id = u.role_id
+       LEFT JOIN department_assignments da ON da.user_id = u.id AND da.is_active = TRUE
+       LEFT JOIN departments d ON d.id = da.department_id
+       ${whereSql}
+       GROUP BY u.id, r.id
+       ORDER BY r.hierarchy_rank ASC, u.full_name ASC`,
+      params,
+    );
+
+    const rolesRes = await req.db.query(`SELECT id, code, name, description FROM roles ORDER BY hierarchy_rank ASC`);
+    res.json({ success: true, data: { users: rows.rows, roles: rolesRes.rows } });
+  }),
+);
+
+usersRouter.post(
+  '/',
+  asyncHandler(async (req, res) => {
+    const input = z
+      .object({
+        email: z.string().trim().email(),
+        fullName: z.string().trim().min(2).max(150),
+        password: z.string().min(8).max(128),
+        roleCode: z.enum(['SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'DEPARTMENT_LEADER', 'JOINT_SECRETARY']),
+        departmentId: z.string().uuid().optional().nullable(),
+      })
+      .parse(req.body);
+
+    const created = await req.db.withTransaction(async (tx) => {
+      const roleRes = await tx.query<{ id: string }>(
+        `SELECT id FROM roles WHERE code = $1 LIMIT 1`,
+        [input.roleCode],
+      );
+      if (!roleRes.rows[0]) throw new AppError(400, 'INVALID_ROLE', 'Unknown role code.');
+
+      if (input.roleCode !== 'SUPER_ADMIN' && !input.departmentId) {
+        throw new AppError(400, 'DEPARTMENT_REQUIRED', 'Department assignment is required for department roles.');
+      }
+
+      const passwordHash = await hashPassword(input.password);
+      const userRes = await tx.query<{ id: string }>(
+        `INSERT INTO users (email, password_hash, full_name, role_id, status)
+         VALUES ($1, $2, $3, $4, 'ACTIVE')
+         RETURNING id`,
+        [input.email.toLowerCase(), passwordHash, input.fullName, roleRes.rows[0].id],
+      );
+      const userId = userRes.rows[0].id;
+
+      if (input.departmentId) {
+        await tx.query(
+          `INSERT INTO department_assignments (user_id, department_id, role_id, is_active, assigned_by)
+           VALUES ($1, $2, $3, TRUE, $4)`,
+          [userId, input.departmentId, roleRes.rows[0].id, req.authUser!.id],
+        );
+      }
+
+      await recordAuditLog(tx, {
+        actorUserId: req.authUser!.id,
+        action: 'USER_CREATED',
+        entityType: 'user',
+        entityId: userId,
+        metadata: { email: input.email.toLowerCase(), roleCode: input.roleCode, departmentId: input.departmentId },
+        req,
+      });
+
+      return userId;
+    });
+
+    res.status(201).json({ success: true, data: { id: created } });
+  }),
+);
+
+usersRouter.patch(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const userId = z.string().uuid().parse(req.params.id);
+    const input = z
+      .object({
+        fullName: z.string().trim().min(2).max(150).optional(),
+        status: z.enum(['ACTIVE', 'SUSPENDED', 'DEACTIVATED']).optional(),
+        roleCode: z
+          .enum(['SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'DEPARTMENT_LEADER', 'JOINT_SECRETARY', 'VOLUNTEER'])
+          .optional(),
+        departmentId: z.string().uuid().nullable().optional(),
+        invalidateSessions: z.boolean().optional(),
+      })
+      .parse(req.body);
+
+    if (userId === req.authUser!.id && input.status && input.status !== 'ACTIVE') {
+      throw new AppError(400, 'SELF_LOCKOUT', 'Super Admin cannot suspend or deactivate their own active session.');
+    }
+
+    await req.db.withTransaction(async (tx) => {
+      const updates: string[] = [];
+      const params: unknown[] = [];
+
+      if (input.fullName) {
+        params.push(input.fullName);
+        updates.push(`full_name = $${params.length}`);
+      }
+      if (input.status) {
+        params.push(input.status);
+        updates.push(`status = $${params.length}`);
+        if (input.status !== 'ACTIVE') {
+          updates.push(`token_version = token_version + 1`);
+        }
+      }
+      if (input.invalidateSessions) {
+        updates.push(`token_version = token_version + 1`);
+      }
+
+      let newRoleId: string | null = null;
+      if (input.roleCode) {
+        const r = await tx.query<{ id: string }>(`SELECT id FROM roles WHERE code = $1`, [input.roleCode]);
+        if (!r.rows[0]) throw new AppError(400, 'INVALID_ROLE', 'Invalid role code.');
+        newRoleId = r.rows[0].id;
+        params.push(newRoleId);
+        updates.push(`role_id = $${params.length}`);
+        updates.push(`token_version = token_version + 1`);
+      }
+
+      if (updates.length > 0) {
+        params.push(userId);
+        const upd = await tx.query(
+          `UPDATE users SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${params.length} RETURNING id`,
+          params,
+        );
+        if (!upd.rows[0]) throw new AppError(404, 'NOT_FOUND', 'User not found.');
+      }
+
+      if (input.departmentId !== undefined) {
+        await tx.query(
+          `UPDATE department_assignments SET is_active = FALSE, revoked_at = NOW() WHERE user_id = $1 AND is_active = TRUE`,
+          [userId],
+        );
+        if (input.departmentId) {
+          const effectiveRole =
+            newRoleId ??
+            (await tx.query<{ role_id: string }>(`SELECT role_id FROM users WHERE id = $1`, [userId])).rows[0]
+              .role_id;
+          await tx.query(
+            `INSERT INTO department_assignments (user_id, department_id, role_id, is_active, assigned_by)
+             VALUES ($1, $2, $3, TRUE, $4)
+             ON CONFLICT (user_id, department_id, role_id)
+             DO UPDATE SET is_active = TRUE, revoked_at = NULL, assigned_by = EXCLUDED.assigned_by`,
+            [userId, input.departmentId, effectiveRole, req.authUser!.id],
+          );
+        }
+      }
+
+      await recordAuditLog(tx, {
+        actorUserId: req.authUser!.id,
+        action: 'USER_UPDATED',
+        entityType: 'user',
+        entityId: userId,
+        metadata: input,
+        req,
+      });
+    });
+
+    res.json({ success: true, message: 'User account updated.' });
+  }),
+);
