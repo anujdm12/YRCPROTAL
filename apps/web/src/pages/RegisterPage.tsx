@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { ApiError, api } from '../lib/api';
 import { AmbientBackground, YrcLogo, btnPrimaryCls, inputCls } from '../components/ui/GlassUI';
 import { DepartmentPicker } from '../components/ui/DepartmentPicker';
+import { SearchablePicker } from '../components/ui/SearchablePicker';
 
 interface RegOptions {
   allowSelfRegistration: boolean;
@@ -124,8 +125,9 @@ export function RegisterPage() {
                   onChange={(departmentId) => setForm({ ...form, departmentId })}
                   placeholder="Type a department or code"
                   ariaLabel="Department"
+                  includeUniversityDirectory
                 />
-                <p className="mt-1.5 text-[10px] text-zinc-500">Type to search, then choose an active department from the suggestions.</p>
+                <p className="mt-1.5 text-[10px] text-zinc-500">Open the list or type to search all university departments. Entries marked “Not configured in YRC” are not selectable yet.</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Course / Programme *</label>
@@ -139,18 +141,18 @@ export function RegisterPage() {
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Academic Batch *</label>
-                <select
-                  required
+                <SearchablePicker
+                  options={(options?.batches ?? []).map((batch) => ({
+                    id: batch.id,
+                    label: batch.name,
+                    detail: batch.current_semester_label ?? undefined,
+                    keywords: `${batch.batch_code} ${batch.current_semester_label ?? ''}`,
+                  }))}
                   value={form.batchId}
-                  onChange={(e) => setForm({ ...form, batchId: e.target.value })}
-                  className={inputCls}
-                >
-                  {options?.batches.map((b) => (
-                    <option key={b.id} value={b.id} className="bg-zinc-900">
-                      {b.name} {b.current_semester_label ? `(${b.current_semester_label})` : ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(batchId) => setForm({ ...form, batchId })}
+                  placeholder="Type or choose an academic batch"
+                  ariaLabel="Academic batch"
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Gender</label>

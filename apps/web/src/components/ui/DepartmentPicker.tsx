@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { inputCls } from './GlassUI';
+import { useMemo } from 'react';
+import { departmentKey, UNIVERSITY_DEPARTMENTS } from '../../data/universityDepartments';
+import { SearchablePicker } from './SearchablePicker';
 
 export interface DepartmentOption {
   id: string;
@@ -16,6 +17,7 @@ export function DepartmentPicker({
   disabled = false,
   className = '',
   ariaLabel = 'Department',
+  includeUniversityDirectory = false,
 }: {
   options: DepartmentOption[];
   value: string;
@@ -25,57 +27,46 @@ export function DepartmentPicker({
   disabled?: boolean;
   className?: string;
   ariaLabel?: string;
+  includeUniversityDirectory?: boolean;
 }) {
-  const listId = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const selected = options.find((option) => option.id === value);
-  const selectedLabel = selected ? `${selected.name}${selected.code ? ` (${selected.code})` : ''}` : '';
-  const [query, setQuery] = useState(selectedLabel);
-  const lastSync = useRef({ value, label: selectedLabel });
+  const pickerOptions = useMemo(() => {
+    if (!includeUniversityDirectory) {
+      return options.map((option) => ({
+        id: option.id,
+        label: option.name,
+        detail: option.code,
+        keywords: option.code,
+      }));
+    }
 
-  useEffect(() => {
-    const valueChanged = lastSync.current.value !== value;
-    const optionsJustLoaded = lastSync.current.value === value && !lastSync.current.label && Boolean(selectedLabel);
-    if (valueChanged || optionsJustLoaded) setQuery(selectedLabel);
-    lastSync.current = { value, label: selectedLabel };
-  }, [value, selectedLabel]);
-
-  useEffect(() => {
-    inputRef.current?.setCustomValidity(query && !selected ? 'Choose a department from the suggestions.' : '');
-  }, [query, selected]);
-
-  const handleChange = (nextValue: string) => {
-    setQuery(nextValue);
-    const normalized = nextValue.trim().toLocaleLowerCase();
-    const match = options.find((option) => {
-      const fullLabel = `${option.name}${option.code ? ` (${option.code})` : ''}`.toLocaleLowerCase();
-      return normalized === option.name.toLocaleLowerCase() || normalized === fullLabel || Boolean(option.code && normalized === option.code.toLocaleLowerCase());
+    const officialOptions = UNIVERSITY_DEPARTMENTS.map((name, index) => {
+      const match = options.find((option) => departmentKey(option.name) === departmentKey(name));
+      return {
+        id: match?.id ?? `unconfigured-${index}`,
+        label: name,
+        detail: match?.code ?? 'Not configured in YRC',
+        keywords: match ? `${match.name} ${match.code ?? ''}` : undefined,
+        disabled: !match,
+      };
     });
-    lastSync.current = { value: match?.id ?? '', label: match ? `${match.name}${match.code ? ` (${match.code})` : ''}` : '' };
-    onChange(match?.id ?? '');
-  };
+    const additionalOptions = options
+      .filter((option) => !UNIVERSITY_DEPARTMENTS.some((name) => departmentKey(option.name) === departmentKey(name)))
+      .map((option) => ({ id: option.id, label: option.name, detail: option.code, keywords: option.code }));
+    return [...officialOptions, ...additionalOptions];
+  }, [includeUniversityDirectory, options]);
 
   return (
-    <>
-      <input
-        ref={inputRef}
-        role="combobox"
-        aria-label={ariaLabel}
-        aria-autocomplete="list"
-        aria-expanded={false}
-        aria-controls={listId}
-        list={listId}
-        autoComplete="off"
+    <div className={disabled ? 'pointer-events-none opacity-50' : ''}>
+      <SearchablePicker
+        options={pickerOptions}
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
         required={required}
         disabled={disabled}
-        value={query}
-        onChange={(event) => handleChange(event.target.value)}
-        placeholder={placeholder}
-        className={`${inputCls} ${className}`}
+        className={className}
+        ariaLabel={ariaLabel}
       />
-      <datalist id={listId}>
-        {options.map((option) => <option key={option.id} value={`${option.name}${option.code ? ` (${option.code})` : ''}`} />)}
-      </datalist>
-    </>
+    </div>
   );
 }

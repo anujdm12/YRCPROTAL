@@ -3,6 +3,7 @@ import { Building2, Plus, Trash2, UserPlus } from 'lucide-react';
 import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, api } from '../lib/api';
+import { departmentKey, UNIVERSITY_DEPARTMENTS } from '../data/universityDepartments';
 import {
   GlassCard,
   Modal,
@@ -12,28 +13,6 @@ import {
   btnSecondaryCls,
   inputCls,
 } from '../components/ui/GlassUI';
-
-const UNIVERSITY_DEPARTMENTS = [
-  'Department of Commerce',
-  'Department of Professional Accounting & Finance',
-  'Department of Economics',
-  'Department of Management',
-  'Department of Professional Management Studies',
-  'Department of Psychology',
-  'Department of Media Studies',
-  'Department of English',
-  'Department of Social Sciences and Languages',
-  'Department of Life Sciences',
-  'Department of Forensic Science',
-  'Department of Physical Sciences',
-  'Department of Computer Applications',
-  'Department of Computational Studies',
-  'Department of Law',
-];
-
-function departmentKey(name: string) {
-  return name.trim().replace(/^department\s+of\s+/i, '').toLocaleLowerCase();
-}
 
 export function DepartmentsPage() {
   const { user, hasPermission } = useAuth();
