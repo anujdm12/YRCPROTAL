@@ -30,14 +30,12 @@ export function DepartmentsPage() {
     roleCode: 'DEPARTMENT_LEADER',
   });
 
+  const existingDepartmentKeys = new Set(departments.map((department) => departmentKey(department.name)));
   const displayedDepartments = [
-    ...UNIVERSITY_DEPARTMENTS.map((name, index) => {
-      const record = departments.find((department) => departmentKey(department.name) === departmentKey(name));
-      return record ?? { id: `directory-${index}`, name, directoryOnly: true };
-    }),
-    ...departments.filter(
-      (department) => !UNIVERSITY_DEPARTMENTS.some((name) => departmentKey(name) === departmentKey(department.name)),
-    ),
+    ...UNIVERSITY_DEPARTMENTS
+      .filter((name) => !existingDepartmentKeys.has(departmentKey(name)))
+      .map((name, index) => ({ id: `directory-${index}`, name, directoryOnly: true })),
+    ...departments,
   ];
 
   const load = () => {

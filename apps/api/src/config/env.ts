@@ -1,8 +1,10 @@
 import dotenv from 'dotenv';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config();
+const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+dotenv.config({ path: path.resolve(apiRoot, '../../.env') });
 
 const isProd = process.env.NODE_ENV === 'production';
 

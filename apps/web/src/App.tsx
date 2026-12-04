@@ -4,6 +4,32 @@ import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { AppShell } from './components/layout/AppShell';
 import { AuthProvider, useAuth } from './context/AuthContext';
 
+class PageErrorBoundary extends React.Component<
+  React.PropsWithChildren,
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div role="alert" className="min-h-[60vh] flex flex-col items-center justify-center gap-4 text-center text-zinc-300">
+          <p>This page could not be loaded.</p>
+          <button type="button" onClick={() => window.location.reload()} className="rounded-full border border-white/15 px-4 py-2 text-sm hover:bg-white/10">
+            Reload application
+          </button>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
 const AnnouncementsPage = lazy(() => import('./pages/AnnouncementsPage').then((m) => ({ default: m.AnnouncementsPage })));
 const AttendancePage = lazy(() => import('./pages/AttendancePage').then((m) => ({ default: m.AttendancePage })));
 const BatchesPage = lazy(() => import('./pages/BatchesPage').then((m) => ({ default: m.BatchesPage })));
@@ -72,6 +98,7 @@ export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <PageErrorBoundary>
         <Suspense fallback={<div role="status" className="min-h-[60vh] flex items-center justify-center"><div className="glass-panel rounded-full px-5 py-3 text-xs text-zinc-300"><span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-rose-400" />Loading YRC SYS 2.0…</div></div>}>
         <Routes>
           <Route path="/login" element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>} />
@@ -164,6 +191,7 @@ export function App() {
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
         </Suspense>
+        </PageErrorBoundary>
       </BrowserRouter>
     </AuthProvider>
   );

@@ -174,7 +174,7 @@ export function AnnouncementsPage() {
               <label className="block text-xs text-zinc-300 mb-1">Target Department</label>
               <DepartmentPicker
                 options={departments}
-                value={form.departmentIds[0] ?? departments[0]?.id ?? ''}
+                value={form.departmentIds[0] ?? ''}
                 onChange={(departmentId) => setForm({ ...form, departmentIds: departmentId ? [departmentId] : [] })}
                 placeholder="Type to search departments"
                 ariaLabel="Announcement department"

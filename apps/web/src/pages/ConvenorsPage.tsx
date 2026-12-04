@@ -45,6 +45,7 @@ export function ConvenorsPage() {
     if (!canRead) { setLoading(false); return; }
     setLoading(true);
     setError(null);
+    setProfiles([]);
     try {
       const [allDepartments, studentVolunteers] = await Promise.all([
         api.get<Department[]>('/departments'),
@@ -55,6 +56,14 @@ export function ConvenorsPage() {
       setVolunteers(studentVolunteers);
       setAssignment((current) => ({ ...current, departmentId: current.departmentId || scope[0]?.id || '' }));
       const details = await Promise.allSettled(scope.map((d) => api.get<any>(`/departments/${d.id}`)));
+      const failures = details.filter((result) => result.status === 'rejected').length;
+      if (failures === details.length && failures > 0) {
+        setError('Unable to load leadership assignments from any department. Please retry.');
+        return;
+      }
+      if (failures > 0) {
+        setError('Some departments could not be loaded; the directory is incomplete. Please retry.');
+      }
       const rows: Assignment[] = [];
       details.forEach((result, index) => {
         if (result.status !== 'fulfilled') return;
@@ -148,7 +157,7 @@ export function ConvenorsPage() {
       </GlassCard>
 
       {!canRead && <div className="rounded-2xl border border-amber-400/20 bg-amber-400/[.06] p-4 text-sm text-amber-100"><ShieldAlert className="mr-2 inline h-4 w-4" />The current API permissions do not expose the leadership directory to volunteer accounts. A published directory endpoint and volunteer read permission would be needed to show these records here.</div>}
-      {error && <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{error}</div>}
+      {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200"><span>{error}</span><button type="button" onClick={() => void loadDirectory()} className="underline underline-offset-2">Retry</button></div>}
 
       {canRead && <>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -157,7 +166,8 @@ export function ConvenorsPage() {
         </div>
 
         {loading ? <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Loading convenors">{[0,1,2].map((i) => <div key={i} className="glass-panel h-52 animate-pulse rounded-2xl" />)}</div>
-          : filteredProfiles.length === 0 ? <GlassCard className="py-14 text-center"><div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl border border-white/10 bg-white/[.04] text-zinc-500"><UserRound className="h-5 w-5" /></div><h3 className="font-display text-lg font-semibold text-white">{search ? 'No matching convenors' : 'No student leadership assignments yet'}</h3><p className="mx-auto mt-2 max-w-lg text-sm text-zinc-400">{search ? 'Try a different name, designation or department.' : canManage ? 'Assign a volunteer to a Department Leader or Joint Secretary responsibility to publish their profile here.' : 'Current department assignments will appear here when they are made.'}</p>{canManage && !search && <Link to="/departments" className={`${btnSecondaryCls} mt-5`}>Open department governance</Link>}</GlassCard>
+          : filteredProfiles.length === 0 && !error ? <GlassCard className="py-14 text-center"><div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl border border-white/10 bg-white/[.04] text-zinc-500"><UserRound className="h-5 w-5" /></div><h3 className="font-display text-lg font-semibold text-white">{search ? 'No matching convenors' : 'No student leadership assignments yet'}</h3><p className="mx-auto mt-2 max-w-lg text-sm text-zinc-400">{search ? 'Try a different name, designation or department.' : canManage ? 'Assign a volunteer to a Department Leader or Joint Secretary responsibility to publish their profile here.' : 'Current department assignments will appear here when they are made.'}</p>{canManage && !search && <Link to="/departments" className={`${btnSecondaryCls} mt-5`}>Open department governance</Link>}</GlassCard>
+          : filteredProfiles.length === 0 ? null
           : <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">{filteredProfiles.map((profile) => <GlassCard key={profile.id} className="group overflow-hidden p-0">
               <div className="h-1 bg-gradient-to-r from-[#C8102E] via-[#e84a5f] to-[#F59E0B]" />
               <div className="p-5 sm:p-6">

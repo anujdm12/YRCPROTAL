@@ -59,7 +59,15 @@ export function ReportsPage() {
     ]);
     const doc = new jsPDF({ orientation: 'landscape' });
     try {
-      const logoBlob = await fetch('/branding/kju-wordmark-blue.png').then((response) => response.blob());
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+      let logoBlob: Blob;
+      try {
+        const response = await fetch('/branding/kju-wordmark-blue.png', { signal: controller.signal });
+        logoBlob = await response.blob();
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
       const logoData = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Logo image could not be read.'));
