@@ -10,6 +10,7 @@ import {
   btnSecondaryCls,
   inputCls,
 } from '../components/ui/GlassUI';
+import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 
 export function UsersPage() {
   const [users, setUsers] = useState<any[]>([]);
@@ -152,9 +153,7 @@ export function UsersPage() {
             <option value="SUPER_ADMIN" className="bg-zinc-900">Super Admin</option>
           </select>
           {form.roleCode !== 'SUPER_ADMIN' && (
-            <select value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value })} className={inputCls}>
-              {departments.map((d) => <option key={d.id} value={d.id} className="bg-zinc-900">{d.name}</option>)}
-            </select>
+            <DepartmentPicker options={departments} value={form.departmentId} onChange={(departmentId) => setForm({ ...form, departmentId })} placeholder="Type a department" ariaLabel="Account department" />
           )}
           <input type="password" required minLength={8} placeholder="Password (min 8 chars) *" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className={inputCls} />
           <button type="submit" className={`${btnPrimaryCls} w-full`}>Create Account</button>

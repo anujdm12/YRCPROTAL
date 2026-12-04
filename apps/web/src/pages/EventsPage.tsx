@@ -13,6 +13,7 @@ import {
   btnSecondaryCls,
   inputCls,
 } from '../components/ui/GlassUI';
+import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 
 export function EventsPage() {
   const { hasPermission } = useAuth();
@@ -243,14 +244,15 @@ export function EventsPage() {
             </div>
             <div>
               <label className="block text-xs text-zinc-300 mb-1">Scope</label>
-              <select value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value })} className={inputCls}>
-                {hasPermission(PERMISSIONS.EVENTS_CREATE_UNIVERSITY) && (
-                  <option value="" className="bg-zinc-900">University-Wide (All KJU Departments)</option>
-                )}
-                {departments.filter((d) => d.total_volunteers !== undefined).map((d) => (
-                  <option key={d.id} value={d.id} className="bg-zinc-900">{d.name}</option>
-                ))}
-              </select>
+              <DepartmentPicker
+                options={departments.filter((d) => d.total_volunteers !== undefined)}
+                value={form.departmentId}
+                onChange={(departmentId) => setForm({ ...form, departmentId })}
+                placeholder={hasPermission(PERMISSIONS.EVENTS_CREATE_UNIVERSITY) ? 'University-wide · type to choose a department' : 'Type a department'}
+                required={!hasPermission(PERMISSIONS.EVENTS_CREATE_UNIVERSITY)}
+                ariaLabel="Event department scope"
+              />
+              <p className="mt-1.5 text-[10px] text-zinc-500">Type to search active departments. Leave blank for a university-wide event.</p>
             </div>
             <div>
               <label className="block text-xs text-zinc-300 mb-1">Event Date & Time *</label>

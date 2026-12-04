@@ -16,6 +16,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { ROLES } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
+import { ConvenorSnapshot } from '../components/ConvenorSnapshot';
 import {
   DepartmentBarChart,
   GlassCard,
@@ -223,6 +224,7 @@ export function DashboardPage() {
             )}
           </div>
         </GlassCard>
+        <ConvenorSnapshot />
       </div>
     );
   }
@@ -260,6 +262,8 @@ export function DashboardPage() {
             accent="emerald"
           />
         </div>
+
+        <ConvenorSnapshot />
 
         {(data.systemAlerts ?? []).length > 0 && (
           <GlassCard className="border-amber-500/30 bg-amber-500/[0.05]">
@@ -402,6 +406,8 @@ export function DashboardPage() {
         <StatTile label="Credit Eligible" value={m.eligible_volunteers ?? 0} icon={<ShieldCheck className="w-5 h-5" />} accent="emerald" />
         <StatTile label="Needs Attention" value={m.attention_volunteers ?? 0} icon={<AlertTriangle className="w-5 h-5" />} accent="zinc" />
       </div>
+
+      <ConvenorSnapshot />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <GlassCard>

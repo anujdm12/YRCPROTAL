@@ -1,7 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { BarChart3, Download, FileSpreadsheet, FileText } from 'lucide-react';
 import { api, apiRequest } from '../lib/api';
 import { GlassCard, PageHeader, btnPrimaryCls, btnSecondaryCls, inputCls } from '../components/ui/GlassUI';
@@ -45,17 +42,32 @@ export function ReportsPage() {
     URL.revokeObjectURL(url);
   };
 
-  const exportExcel = () => {
+  const exportExcel = async () => {
     if (!reportData) return;
+    const XLSX = await import('xlsx');
     const ws = XLSX.utils.json_to_sheet(reportData.rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'YRC Report');
     XLSX.writeFile(wb, `kju-yrc-${reportType}.xlsx`);
   };
 
-  const exportPdf = () => {
+  const exportPdf = async () => {
     if (!reportData) return;
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
     const doc = new jsPDF({ orientation: 'landscape' });
+    try {
+      const logoBlob = await fetch('/branding/kju-wordmark-blue.png').then((response) => response.blob());
+      const logoData = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Logo image could not be read.'));
+        reader.onerror = () => reject(new Error('Logo image could not be read.'));
+        reader.readAsDataURL(logoBlob);
+      });
+      doc.addImage(logoData, 'PNG', 215, 5, 66, 18.8);
+    } catch { /* Keep export available if the optional branding asset cannot be loaded. */ }
     doc.setFontSize(14);
     doc.setTextColor(200, 16, 46);
     doc.text('Kristu Jayanti University (KJU), Bengaluru — Youth Red Cross', 14, 15);
@@ -110,6 +122,11 @@ export function ReportsPage() {
           </span>
         )}
       </GlassCard>
+
+      <div className="flex items-center gap-4 rounded-2xl border border-white/[.08] bg-white/[.025] px-4 py-3 sm:px-5">
+        <div className="rounded-lg bg-white px-2.5 py-2"><img src="/branding/kju-wordmark-blue.png" alt="Kristu Jayanti University" className="h-6 w-auto max-w-40 object-contain" /></div>
+        <p className="text-xs text-zinc-400">Official KJU Youth Red Cross reporting · generated within your authorized scope</p>
+      </div>
 
       <GlassCard className="overflow-hidden p-0">
         {loading || !reportData ? (

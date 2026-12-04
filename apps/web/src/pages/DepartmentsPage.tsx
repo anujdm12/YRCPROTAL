@@ -13,6 +13,28 @@ import {
   inputCls,
 } from '../components/ui/GlassUI';
 
+const UNIVERSITY_DEPARTMENTS = [
+  'Department of Commerce',
+  'Department of Professional Accounting & Finance',
+  'Department of Economics',
+  'Department of Management',
+  'Department of Professional Management Studies',
+  'Department of Psychology',
+  'Department of Media Studies',
+  'Department of English',
+  'Department of Social Sciences and Languages',
+  'Department of Life Sciences',
+  'Department of Forensic Science',
+  'Department of Physical Sciences',
+  'Department of Computer Applications',
+  'Department of Computational Studies',
+  'Department of Law',
+];
+
+function departmentKey(name: string) {
+  return name.trim().replace(/^department\s+of\s+/i, '').toLocaleLowerCase();
+}
+
 export function DepartmentsPage() {
   const { user, hasPermission } = useAuth();
   const [departments, setDepartments] = useState<any[]>([]);
@@ -28,6 +50,16 @@ export function DepartmentsPage() {
     password: '',
     roleCode: 'DEPARTMENT_LEADER',
   });
+
+  const displayedDepartments = [
+    ...UNIVERSITY_DEPARTMENTS.map((name, index) => {
+      const record = departments.find((department) => departmentKey(department.name) === departmentKey(name));
+      return record ?? { id: `directory-${index}`, name, directoryOnly: true };
+    }),
+    ...departments.filter(
+      (department) => !UNIVERSITY_DEPARTMENTS.some((name) => departmentKey(name) === departmentKey(department.name)),
+    ),
+  ];
 
   const load = () => {
     api.get<any[]>('/departments').then(setDepartments);
@@ -101,7 +133,7 @@ export function DepartmentsPage() {
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {departments.map((d) => (
+        {displayedDepartments.map((d) => (
           <GlassCard key={d.id} className="flex flex-col justify-between gap-4">
             <div>
               <div className="flex items-start justify-between gap-2">
@@ -110,16 +142,28 @@ export function DepartmentsPage() {
                     <Building2 className="w-4 h-4" />
                   </div>
                   <div>
-                    <span className="font-mono text-[11px] text-amber-300">{d.code}</span>
+                    {d.code ? (
+                      <span className="font-mono text-[11px] text-amber-300">{d.code}</span>
+                    ) : (
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">University department</span>
+                    )}
                     <h3 className="font-display font-bold text-white text-base">{d.name}</h3>
                   </div>
                 </div>
-                <StatusBadge status={d.status} />
+                {d.directoryOnly ? (
+                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] text-zinc-400">Directory</span>
+                ) : (
+                  <StatusBadge status={d.status} />
+                )}
               </div>
               {d.description && <p className="text-xs text-zinc-400 mt-3">{d.description}</p>}
             </div>
 
-            {d.total_volunteers !== undefined ? (
+            {d.directoryOnly ? (
+              <p className="text-[11px] text-zinc-500 pt-2 border-t border-white/10">
+                University directory listing
+              </p>
+            ) : d.total_volunteers !== undefined ? (
               <div className="pt-3 border-t border-white/10 space-y-3">
                 <div className="grid grid-cols-3 gap-2 text-center text-xs">
                   <div className="rounded-xl bg-white/[0.03] p-2">

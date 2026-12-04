@@ -12,6 +12,7 @@ import {
   btnSecondaryCls,
   inputCls,
 } from '../components/ui/GlassUI';
+import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 
 export function AnnouncementsPage() {
   const { user, hasPermission } = useAuth();
@@ -42,7 +43,12 @@ export function AnnouncementsPage() {
     load();
     if (canPublish) {
       api.get<any[]>('/departments').then((depts) => {
-        setDepartments(depts.filter((d) => d.total_volunteers !== undefined));
+        const scoped = depts.filter((d) => d.total_volunteers !== undefined);
+        setDepartments(scoped);
+        setForm((current) => ({
+          ...current,
+          departmentIds: current.departmentIds.length > 0 ? current.departmentIds : scoped[0] ? [scoped[0].id] : [],
+        }));
       });
       api.get<{ batches: any[] }>('/batches').then((b) => setBatches(b.batches));
     }
@@ -166,13 +172,13 @@ export function AnnouncementsPage() {
           {form.scope === 'DEPARTMENT' && departments.length > 0 && (
             <div>
               <label className="block text-xs text-zinc-300 mb-1">Target Department</label>
-              <select
+              <DepartmentPicker
+                options={departments}
                 value={form.departmentIds[0] ?? departments[0]?.id ?? ''}
-                onChange={(e) => setForm({ ...form, departmentIds: [e.target.value] })}
-                className={inputCls}
-              >
-                {departments.map((d) => <option key={d.id} value={d.id} className="bg-zinc-900">{d.name}</option>)}
-              </select>
+                onChange={(departmentId) => setForm({ ...form, departmentIds: departmentId ? [departmentId] : [] })}
+                placeholder="Type to search departments"
+                ariaLabel="Announcement department"
+              />
             </div>
           )}
           {form.scope === 'BATCH' && batches.length > 0 && (

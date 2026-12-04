@@ -2,22 +2,31 @@ import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
 
-export function YrcEmblem({ size = 34 }: { size?: number }) {
+export function KjuLogo({ size = 34, className = '' }: { size?: number; className?: string }) {
   return (
-    <div
-      style={{ width: size, height: size }}
-      className="relative flex items-center justify-center rounded-xl bg-gradient-to-br from-[#C8102E] to-[#880D1E] shadow-[0_0_20px_rgba(200,16,46,0.45)] border border-white/20 shrink-0"
-    >
-      <svg viewBox="0 0 24 24" className="w-5 h-5 text-white" fill="currentColor">
-        <path d="M9.5 4h5v5.5H20v5h-5.5V20h-5v-5.5H4v-5h5.5V4z" />
-      </svg>
-    </div>
+    <img
+      src="/branding/kju-flag-white.png"
+      alt="Kristu Jayanti University"
+      style={{ height: size, width: 'auto' }}
+      className={`block object-contain shrink-0 ${className}`}
+    />
+  );
+}
+
+export function YrcLogo({ size = 40, className = '' }: { size?: number; className?: string }) {
+  return (
+    <img
+      src="/branding/YRC.jpg"
+      alt="Youth Red Cross, Kristu Jayanti University"
+      style={{ height: size, width: size }}
+      className={`block rounded-lg object-contain shrink-0 ${className}`}
+    />
   );
 }
 
 export function AmbientBackground() {
   return (
-    <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-[#08090D]">
+    <div className="ambient-background pointer-events-none fixed inset-0 -z-10 overflow-hidden">
       <motion.div
         animate={{ opacity: [0.35, 0.52, 0.35], scale: [1, 1.06, 1] }}
         transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
@@ -50,7 +59,7 @@ export function GlassCard({
   mirror?: boolean;
 }) {
   return (
-    <div className={`${mirror ? 'glass-mirror' : 'glass-panel'} rounded-2xl p-5 ${className}`}>
+    <div className={`${mirror ? 'glass-mirror' : 'glass-panel'} glass-card rounded-2xl p-5 ${className}`}>
       {children}
     </div>
   );
@@ -80,7 +89,7 @@ export function StatTile({
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="glass-panel rounded-2xl p-4 sm:p-5 flex items-start justify-between gap-4 hover:border-white/15 transition-colors"
+      className="glass-panel stat-tile rounded-2xl p-4 sm:p-5 flex items-start justify-between gap-4 hover:border-white/15 transition-colors"
     >
       <div>
         <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">{label}</p>
@@ -125,17 +134,17 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-      <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FB7185]">
-          Kristu Jayanti University (KJU), Bengaluru
+    <div className="page-header flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-6 sm:mb-8">
+      <div className="min-w-0">
+        <p className="page-eyebrow text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FB7185]">
+          <span className="page-eyebrow-dot" aria-hidden="true" /> Kristu Jayanti University · Bengaluru
         </p>
-        <h1 className="text-2xl sm:text-3xl font-bold font-display text-white tracking-tight mt-0.5">
+        <h1 className="text-2xl sm:text-3xl font-bold font-display text-white tracking-tight mt-1">
           {title}
         </h1>
-        <p className="text-sm text-zinc-400 mt-1">{subtitle}</p>
+        <p className="text-sm text-zinc-400 mt-1.5 max-w-2xl leading-relaxed">{subtitle}</p>
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
+      {actions && <div className="page-actions flex flex-wrap items-center gap-2.5">{actions}</div>}
     </div>
   );
 }
@@ -168,7 +177,7 @@ export function Modal({
             initial={{ opacity: 0, scale: 0.96, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 10 }}
-            className={`relative z-10 w-full ${maxWidth} glass-mirror rounded-2xl p-6 max-h-[90vh] overflow-y-auto`}
+            className={`relative z-10 w-full ${maxWidth} glass-mirror modal-surface rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto`}
           >
             <div className="flex items-center justify-between pb-4 mb-4 border-b border-white/10">
               <h2 className="text-lg font-bold font-display text-white">{title}</h2>

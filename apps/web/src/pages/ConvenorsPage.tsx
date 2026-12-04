@@ -1,0 +1,199 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Building2, Mail, Plus, ShieldAlert, Sparkles, Trash2, UserRound, UsersRound } from 'lucide-react';
+import { PERMISSIONS, ROLES } from '@yrc/shared';
+import { useAuth } from '../context/AuthContext';
+import { ApiError, api } from '../lib/api';
+import { GlassCard, Modal, PageHeader, StatusBadge, btnPrimaryCls, btnSecondaryCls, inputCls } from '../components/ui/GlassUI';
+import { DepartmentPicker } from '../components/ui/DepartmentPicker';
+
+type Department = { id: string; code: string; name: string; isAssignedScope?: boolean };
+type Volunteer = {
+  id: string; user_id: string; full_name: string; email: string; registration_number: string;
+  course: string; batch_code: string; department_id: string; department_name: string;
+};
+type Assignment = {
+  id: string; user_id: string; full_name: string; email: string; user_status: string;
+  role_code: string; role_name: string; departmentId: string; departmentName: string;
+};
+type ConvenorProfile = { id: string; userId: string; name: string; email: string; status: string; assignments: Assignment[]; volunteer?: Volunteer };
+
+const designation = (code: string) => code === ROLES.DEPARTMENT_LEADER ? 'Department Leader'
+  : code === ROLES.JOINT_SECRETARY ? 'Department Joint Secretary' : 'Department Administrator';
+
+export function ConvenorsPage() {
+  const { user, hasPermission } = useAuth();
+  const [profiles, setProfiles] = useState<ConvenorProfile[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [volunteers, setVolunteers] = useState<Volunteer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState<ConvenorProfile | null>(null);
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assignment, setAssignment] = useState({ departmentId: '', userId: '', roleCode: ROLES.DEPARTMENT_LEADER });
+  const [saving, setSaving] = useState(false);
+
+  const canRead = hasPermission(PERMISSIONS.DEPARTMENTS_VIEW_ALL)
+    || hasPermission(PERMISSIONS.DEPARTMENTS_MANAGE_ASSIGNED)
+    || hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_DEPT);
+  const canManage = hasPermission(PERMISSIONS.DEPARTMENTS_CREATE_EDIT)
+    || hasPermission(PERMISSIONS.DEPARTMENTS_MANAGE_ASSIGNED);
+  const isSuperAdmin = user?.role === ROLES.SUPER_ADMIN;
+
+  const loadDirectory = async () => {
+    if (!canRead) { setLoading(false); return; }
+    setLoading(true);
+    setError(null);
+    try {
+      const [allDepartments, studentVolunteers] = await Promise.all([
+        api.get<Department[]>('/departments'),
+        api.get<Volunteer[]>('/volunteers'),
+      ]);
+      const scope = isSuperAdmin ? allDepartments : allDepartments.filter((d) => d.isAssignedScope);
+      setDepartments(scope);
+      setVolunteers(studentVolunteers);
+      setAssignment((current) => ({ ...current, departmentId: current.departmentId || scope[0]?.id || '' }));
+      const details = await Promise.allSettled(scope.map((d) => api.get<any>(`/departments/${d.id}`)));
+      const rows: Assignment[] = [];
+      details.forEach((result, index) => {
+        if (result.status !== 'fulfilled') return;
+        const department = scope[index];
+        for (const item of (result.value.assignments ?? [])) {
+          if (![ROLES.DEPARTMENT_LEADER, ROLES.JOINT_SECRETARY].includes(item.role_code)) continue;
+          rows.push({ ...item, departmentId: department.id, departmentName: department.name });
+        }
+      });
+      const grouped = new Map<string, ConvenorProfile>();
+      rows.forEach((row) => {
+        const profile = grouped.get(row.user_id) ?? {
+          id: row.user_id, userId: row.user_id, name: row.full_name, email: row.email,
+          status: row.user_status, assignments: [],
+          volunteer: studentVolunteers.find((v) => v.user_id === row.user_id),
+        };
+        profile.assignments.push(row);
+        grouped.set(row.user_id, profile);
+      });
+      setProfiles([...grouped.values()].sort((a, b) => a.name.localeCompare(b.name)));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to load the authorized leadership directory.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { void loadDirectory(); }, [canRead, isSuperAdmin]);
+
+  const filteredProfiles = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return profiles;
+    return profiles.filter((p) => [p.name, p.email, ...p.assignments.map((a) => a.departmentName), ...p.assignments.map((a) => designation(a.role_code))].some((s) => s.toLowerCase().includes(query)));
+  }, [profiles, search]);
+
+  const candidates = useMemo(() => volunteers.filter((v) => v.department_id === assignment.departmentId), [volunteers, assignment.departmentId]);
+
+  const handleAssign = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const volunteer = volunteers.find((v) => v.user_id === assignment.userId);
+    if (!volunteer || !assignment.departmentId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.post(`/departments/${assignment.departmentId}/assignments`, {
+        email: volunteer.email,
+        roleCode: assignment.roleCode,
+      });
+      setAssignOpen(false);
+      setAssignment((current) => ({ ...current, userId: '' }));
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to assign this existing volunteer.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRevoke = async (item: Assignment) => {
+    if (!window.confirm(`Remove ${designation(item.role_code)} assignment for ${item.full_name} in ${item.departmentName}?`)) return;
+    try {
+      await api.delete(`/departments/${item.departmentId}/assignments/${item.id}`);
+      setSelected(null);
+      await loadDirectory();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to remove this assignment.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Student Convenors"
+        subtitle="A live directory of student leadership assignments for the departments in your authorized scope."
+        actions={canManage && departments.length > 0 ? <button type="button" onClick={() => setAssignOpen(true)} className={btnPrimaryCls}><Plus className="w-4 h-4" /> Assign an existing volunteer</button> : undefined}
+      />
+
+      <GlassCard mirror className="relative overflow-hidden p-0">
+        <div className="absolute -right-14 -top-24 h-64 w-64 rounded-full bg-[#C8102E]/10 blur-3xl" aria-hidden="true" />
+        <div className="relative grid gap-5 p-5 sm:p-7 lg:grid-cols-[1fr_auto] lg:items-end">
+          <div>
+            <div className="inline-flex items-center gap-2 rounded-full border border-amber-300/20 bg-amber-300/[.07] px-3 py-1 text-[10px] font-semibold uppercase tracking-[.16em] text-amber-200"><Sparkles className="h-3.5 w-3.5" /> Student leadership directory</div>
+            <h2 className="mt-3 font-display text-xl font-bold text-white sm:text-2xl">Leadership, connected to department assignments</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-zinc-400">Profiles below are loaded from current department assignments. Assignments can be attached to an existing volunteer account, keeping one student identity across the portal.</p>
+          </div>
+          <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/20 px-4 py-3">
+            <div className="rounded-xl border border-[#C8102E]/25 bg-[#C8102E]/10 p-2.5 text-rose-200"><UsersRound className="h-5 w-5" /></div>
+            <div><p className="text-2xl font-bold text-white">{loading ? '—' : profiles.length}</p><p className="text-[10px] uppercase tracking-widest text-zinc-500">Active convenors</p></div>
+          </div>
+        </div>
+      </GlassCard>
+
+      {!canRead && <div className="rounded-2xl border border-amber-400/20 bg-amber-400/[.06] p-4 text-sm text-amber-100"><ShieldAlert className="mr-2 inline h-4 w-4" />The current API permissions do not expose the leadership directory to volunteer accounts. A published directory endpoint and volunteer read permission would be needed to show these records here.</div>}
+      {error && <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">{error}</div>}
+
+      {canRead && <>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2 text-xs text-zinc-400"><Building2 className="h-4 w-4 text-amber-300" />{isSuperAdmin ? 'University-wide department scope' : `${departments.length} assigned department${departments.length === 1 ? '' : 's'}`}</div>
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search convenors, roles, departments" aria-label="Search convenors" className={`${inputCls} sm:max-w-sm`} />
+        </div>
+
+        {loading ? <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Loading convenors">{[0,1,2].map((i) => <div key={i} className="glass-panel h-52 animate-pulse rounded-2xl" />)}</div>
+          : filteredProfiles.length === 0 ? <GlassCard className="py-14 text-center"><div className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-2xl border border-white/10 bg-white/[.04] text-zinc-500"><UserRound className="h-5 w-5" /></div><h3 className="font-display text-lg font-semibold text-white">{search ? 'No matching convenors' : 'No student leadership assignments yet'}</h3><p className="mx-auto mt-2 max-w-lg text-sm text-zinc-400">{search ? 'Try a different name, designation or department.' : canManage ? 'Assign a volunteer to a Department Leader or Joint Secretary responsibility to publish their profile here.' : 'Current department assignments will appear here when they are made.'}</p>{canManage && !search && <Link to="/departments" className={`${btnSecondaryCls} mt-5`}>Open department governance</Link>}</GlassCard>
+          : <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">{filteredProfiles.map((profile) => <GlassCard key={profile.id} className="group overflow-hidden p-0">
+              <div className="h-1 bg-gradient-to-r from-[#C8102E] via-[#e84a5f] to-[#F59E0B]" />
+              <div className="p-5 sm:p-6">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl border border-white/10 bg-gradient-to-br from-white/[.12] to-white/[.03] font-display text-lg font-bold text-white shadow-inner" aria-label="No profile photograph provided">{profile.name.split(/\s+/).slice(0,2).map((s) => s[0]).join('').toUpperCase()}</div>
+                  <StatusBadge status={profile.status} />
+                </div>
+                <h3 className="mt-4 font-display text-lg font-bold text-white">{profile.name}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-amber-200">{profile.assignments.map((a) => designation(a.role_code)).join(' · ')}</p>
+                <div className="mt-4 space-y-2 border-t border-white/[.08] pt-4">
+                  {[...new Set(profile.assignments.map((a) => a.departmentName))].map((department) => <div key={department} className="flex items-center gap-2 text-xs text-zinc-300"><Building2 className="h-3.5 w-3.5 text-rose-300" />{department}</div>)}
+                  <a className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white" href={`mailto:${profile.email}`}><Mail className="h-3.5 w-3.5" />{profile.email}</a>
+                </div>
+                <button type="button" onClick={() => setSelected(profile)} className={`${btnSecondaryCls} mt-5 w-full py-2 text-xs`}>View leadership profile</button>
+              </div>
+            </GlassCard>)}</div>}
+      </>}
+
+      <Modal open={Boolean(selected)} onClose={() => setSelected(null)} title="Leadership profile">
+        {selected && <div className="space-y-5">
+          <div className="flex items-center gap-4"><div className="grid h-16 w-16 place-items-center rounded-2xl border border-white/10 bg-white/[.05] font-display text-xl font-bold text-white">{selected.name.split(/\s+/).slice(0,2).map((s) => s[0]).join('').toUpperCase()}</div><div><h3 className="font-display text-xl font-bold text-white">{selected.name}</h3><p className="mt-1 text-sm text-amber-200">{selected.assignments.map((a) => designation(a.role_code)).join(' · ')}</p></div></div>
+          <div className="grid gap-3 sm:grid-cols-2"><div className="rounded-xl border border-white/[.08] bg-white/[.025] p-3"><p className="text-[10px] uppercase tracking-widest text-zinc-500">Email</p><a href={`mailto:${selected.email}`} className="mt-1 block break-all text-sm text-zinc-200">{selected.email}</a></div><div className="rounded-xl border border-white/[.08] bg-white/[.025] p-3"><p className="text-[10px] uppercase tracking-widest text-zinc-500">Account status</p><div className="mt-1"><StatusBadge status={selected.status} /></div></div>
+            {selected.volunteer && <><div className="rounded-xl border border-white/[.08] bg-white/[.025] p-3"><p className="text-[10px] uppercase tracking-widest text-zinc-500">Academic batch</p><p className="mt-1 text-sm text-zinc-200">{selected.volunteer.batch_code} · {selected.volunteer.course}</p></div><div className="rounded-xl border border-white/[.08] bg-white/[.025] p-3"><p className="text-[10px] uppercase tracking-widest text-zinc-500">Registration number</p><p className="mt-1 font-mono text-sm text-zinc-200">{selected.volunteer.registration_number}</p></div></>}</div>
+          <div><p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-zinc-500">Responsibilities</p><div className="space-y-2">{selected.assignments.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[.08] bg-white/[.025] p-3"><div><p className="text-sm font-medium text-white">{designation(item.role_code)}</p><p className="mt-1 text-xs text-zinc-400">{item.departmentName}</p></div>{canManage && <button type="button" onClick={() => void handleRevoke(item)} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/15 px-2.5 py-1.5 text-xs text-rose-200 hover:bg-rose-400/10"><Trash2 className="h-3.5 w-3.5" />Remove assignment</button>}</div>)}</div></div>
+        </div>}
+      </Modal>
+
+      <Modal open={assignOpen} onClose={() => setAssignOpen(false)} title="Assign an existing volunteer">
+        <form onSubmit={handleAssign} className="space-y-4">
+          <p className="text-sm leading-relaxed text-zinc-400">This links an existing volunteer account to a leadership responsibility. No second account is created.</p>
+          <div><label className="mb-1.5 block text-xs font-medium text-zinc-300">Department</label><DepartmentPicker options={departments} value={assignment.departmentId} onChange={(departmentId) => setAssignment({ ...assignment, departmentId, userId: '' })} placeholder="Type a department" ariaLabel="Convenor assignment department" /></div>
+          <div><label className="mb-1.5 block text-xs font-medium text-zinc-300">Existing volunteer</label><select required value={assignment.userId} onChange={(e) => setAssignment({ ...assignment, userId: e.target.value })} className={inputCls}><option value="">Select a student</option>{candidates.map((v) => <option key={v.user_id} value={v.user_id}>{v.full_name} · {v.registration_number}</option>)}</select>{candidates.length === 0 && <p className="mt-1.5 text-xs text-zinc-500">No volunteers are available in this department scope.</p>}</div>
+          <div><label className="mb-1.5 block text-xs font-medium text-zinc-300">Designation</label><select value={assignment.roleCode} onChange={(e) => setAssignment({ ...assignment, roleCode: e.target.value as typeof assignment.roleCode })} className={inputCls}><option value={ROLES.DEPARTMENT_LEADER}>Department Leader</option><option value={ROLES.JOINT_SECRETARY}>Department Joint Secretary</option></select><p className="mt-1.5 text-xs text-zinc-500">These are the student leadership designations supported by the current API.</p></div>
+          <button type="submit" disabled={saving || !assignment.userId} className={`${btnPrimaryCls} w-full`}>{saving ? 'Saving assignment…' : 'Assign responsibility'}</button>
+        </form>
+      </Modal>
+    </div>
+  );
+}

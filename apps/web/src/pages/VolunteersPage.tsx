@@ -13,6 +13,7 @@ import {
   btnSecondaryCls,
   inputCls,
 } from '../components/ui/GlassUI';
+import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 
 export function VolunteersPage() {
   const { hasPermission } = useAuth();
@@ -147,16 +148,7 @@ export function VolunteersPage() {
               className={`${inputCls} pl-10`}
             />
           </div>
-          <select
-            value={filters.departmentId}
-            onChange={(e) => setFilters({ ...filters, departmentId: e.target.value })}
-            className={inputCls}
-          >
-            <option value="" className="bg-zinc-900">All Authorized Departments</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id} className="bg-zinc-900">{d.name}</option>
-            ))}
-          </select>
+          <DepartmentPicker options={departments} value={filters.departmentId} onChange={(departmentId) => setFilters({ ...filters, departmentId })} placeholder="All authorized departments · type to filter" required={false} ariaLabel="Filter by department" />
           <select
             value={filters.batchId}
             onChange={(e) => setFilters({ ...filters, batchId: e.target.value })}
@@ -263,9 +255,7 @@ export function VolunteersPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input required placeholder="Full Name *" value={newVol.fullName} onChange={(e) => setNewVol({ ...newVol, fullName: e.target.value })} className={inputCls} />
             <input required placeholder="Reg. No (e.g. 26BCAA101) *" value={newVol.registrationNumber} onChange={(e) => setNewVol({ ...newVol, registrationNumber: e.target.value.toUpperCase() })} className={`${inputCls} font-mono uppercase`} />
-            <select value={newVol.departmentId} onChange={(e) => setNewVol({ ...newVol, departmentId: e.target.value })} className={inputCls}>
-              {departments.map((d) => <option key={d.id} value={d.id} className="bg-zinc-900">{d.name}</option>)}
-            </select>
+            <DepartmentPicker options={departments} value={newVol.departmentId} onChange={(departmentId) => setNewVol({ ...newVol, departmentId })} placeholder="Type a department" ariaLabel="Volunteer department" />
             <input required placeholder="Course *" value={newVol.course} onChange={(e) => setNewVol({ ...newVol, course: e.target.value })} className={inputCls} />
             <select value={newVol.batchId} onChange={(e) => setNewVol({ ...newVol, batchId: e.target.value })} className={inputCls}>
               {batches.map((b) => <option key={b.id} value={b.id} className="bg-zinc-900">{b.name}</option>)}

@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { ArrowRight, Lock, Mail, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ApiError } from '../lib/api';
-import { AmbientBackground, YrcEmblem, btnPrimaryCls, inputCls } from '../components/ui/GlassUI';
+import { AmbientBackground, YrcLogo, btnPrimaryCls, inputCls } from '../components/ui/GlassUI';
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -29,26 +29,28 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
+    <div className="auth-stage min-h-screen flex items-center justify-center p-4 sm:p-8">
       <AmbientBackground />
       <motion.div
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-md glass-mirror rounded-3xl p-7 sm:p-8"
+        className="auth-card w-full max-w-[560px] glass-mirror rounded-3xl p-6 sm:p-9"
       >
-        <div className="flex items-center gap-3 mb-6">
-          <YrcEmblem size={44} />
-          <div>
+        <div className="flex items-center gap-4 mb-7">
+          <YrcLogo size={56} />
+          <div className="min-w-0 border-l border-white/10 pl-4">
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FB7185]">
-              Kristu Jayanti University (KJU), Bengaluru
+              Youth Red Cross
             </p>
-            <h1 className="text-2xl font-bold font-display text-white">YRC SYS 2.0</h1>
+            <p className="mt-1 text-xs font-medium text-zinc-400">KJU Bengaluru</p>
           </div>
         </div>
 
-        <p className="text-sm text-zinc-400 mb-6">
-          Sign in to access the Youth Red Cross institutional management portal.
-        </p>
+        <div className="auth-intro mb-6 rounded-2xl border border-white/[.07] bg-white/[.025] p-4 sm:p-5">
+          <p className="text-[10px] font-semibold uppercase tracking-[.2em] text-amber-200">KJU · Bengaluru</p>
+          <p className="mt-2 text-sm leading-relaxed text-zinc-300">Sign in to your Youth Red Cross institutional portal.</p>
+          <div className="mt-4 flex items-center gap-2 text-[10px] font-medium uppercase tracking-[.12em] text-zinc-500"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,.8)]" /> Secure institutional access</div>
+        </div>
 
         {error && (
           <div className="mb-4 rounded-xl bg-rose-500/15 border border-rose-500/30 p-3 text-xs text-rose-200 flex items-center gap-2">

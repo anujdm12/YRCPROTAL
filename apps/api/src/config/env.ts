@@ -1,9 +1,7 @@
 import dotenv from 'dotenv';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config();
 
 const isProd = process.env.NODE_ENV === 'production';
@@ -36,6 +34,6 @@ export const env = {
   jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN ?? '15m',
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '7d',
   cookieSecure: process.env.COOKIE_SECURE === 'true' || isProd,
-  uploadDir: process.env.UPLOAD_DIR ?? path.resolve(__dirname, '../../../../uploads'),
+  uploadDir: process.env.UPLOAD_DIR ?? path.resolve(process.cwd(), 'uploads'),
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 5),
 };

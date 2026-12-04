@@ -4,7 +4,8 @@ import { motion } from 'framer-motion';
 import { ShieldAlert, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, api } from '../lib/api';
-import { AmbientBackground, YrcEmblem, btnPrimaryCls, inputCls } from '../components/ui/GlassUI';
+import { AmbientBackground, YrcLogo, btnPrimaryCls, inputCls } from '../components/ui/GlassUI';
+import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 
 interface RegOptions {
   allowSelfRegistration: boolean;
@@ -60,18 +61,18 @@ export function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 py-10">
+    <div className="auth-stage min-h-screen flex items-center justify-center p-4 py-10">
       <AmbientBackground />
       <motion.div
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-2xl glass-mirror rounded-3xl p-6 sm:p-8"
+        className="auth-card w-full max-w-3xl glass-mirror rounded-3xl p-6 sm:p-9"
       >
         <div className="flex items-center gap-3 mb-6">
-          <YrcEmblem size={42} />
-          <div>
+          <YrcLogo size={44} />
+          <div className="border-l border-white/10 pl-4">
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FB7185]">
-              Kristu Jayanti University (KJU), Bengaluru
+              Youth Red Cross · KJU Bengaluru
             </p>
             <h1 className="text-2xl font-bold font-display text-white">
               YRC Volunteer Self-Registration
@@ -117,18 +118,14 @@ export function RegisterPage() {
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Department *</label>
-                <select
-                  required
+                <DepartmentPicker
+                  options={options?.departments ?? []}
                   value={form.departmentId}
-                  onChange={(e) => setForm({ ...form, departmentId: e.target.value })}
-                  className={inputCls}
-                >
-                  {options?.departments.map((d) => (
-                    <option key={d.id} value={d.id} className="bg-zinc-900">
-                      {d.name} ({d.code})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(departmentId) => setForm({ ...form, departmentId })}
+                  placeholder="Type a department or code"
+                  ariaLabel="Department"
+                />
+                <p className="mt-1.5 text-[10px] text-zinc-500">Type to search, then choose an active department from the suggestions.</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Course / Programme *</label>

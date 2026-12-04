@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { CheckCircle2, KeyRound, Mail } from 'lucide-react';
 import { ApiError, api } from '../lib/api';
-import { AmbientBackground, YrcEmblem, btnPrimaryCls, inputCls } from '../components/ui/GlassUI';
+import { AmbientBackground, YrcLogo, btnPrimaryCls, inputCls } from '../components/ui/GlassUI';
 
 export function ForgotPasswordPage() {
   const [mode, setMode] = useState<'request' | 'reset'>('request');
@@ -61,8 +61,8 @@ export function ForgotPasswordPage() {
         className="w-full max-w-md glass-mirror rounded-3xl p-7"
       >
         <div className="flex items-center gap-3 mb-5">
-          <YrcEmblem size={40} />
-          <div>
+          <YrcLogo size={44} />
+          <div className="border-l border-white/10 pl-4">
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#FB7185]">
               KJU YRC Security
             </p>

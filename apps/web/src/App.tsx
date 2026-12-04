@@ -1,26 +1,28 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { AppShell } from './components/layout/AppShell';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { AnnouncementsPage } from './pages/AnnouncementsPage';
-import { AttendancePage } from './pages/AttendancePage';
-import { BatchesPage } from './pages/BatchesPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { DepartmentsPage } from './pages/DepartmentsPage';
-import { EligibilityPage } from './pages/EligibilityPage';
-import { EventDetailsPage } from './pages/EventDetailsPage';
-import { EventsPage } from './pages/EventsPage';
-import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
-import { LoginPage } from './pages/LoginPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { QrScannerPage } from './pages/QrScannerPage';
-import { RegisterPage } from './pages/RegisterPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SemestersPage } from './pages/SemestersPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { UsersPage } from './pages/UsersPage';
-import { VolunteersPage } from './pages/VolunteersPage';
+
+const AnnouncementsPage = lazy(() => import('./pages/AnnouncementsPage').then((m) => ({ default: m.AnnouncementsPage })));
+const AttendancePage = lazy(() => import('./pages/AttendancePage').then((m) => ({ default: m.AttendancePage })));
+const BatchesPage = lazy(() => import('./pages/BatchesPage').then((m) => ({ default: m.BatchesPage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const ConvenorsPage = lazy(() => import('./pages/ConvenorsPage').then((m) => ({ default: m.ConvenorsPage })));
+const DepartmentsPage = lazy(() => import('./pages/DepartmentsPage').then((m) => ({ default: m.DepartmentsPage })));
+const EligibilityPage = lazy(() => import('./pages/EligibilityPage').then((m) => ({ default: m.EligibilityPage })));
+const EventDetailsPage = lazy(() => import('./pages/EventDetailsPage').then((m) => ({ default: m.EventDetailsPage })));
+const EventsPage = lazy(() => import('./pages/EventsPage').then((m) => ({ default: m.EventsPage })));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })));
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const QrScannerPage = lazy(() => import('./pages/QrScannerPage').then((m) => ({ default: m.QrScannerPage })));
+const RegisterPage = lazy(() => import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const SemestersPage = lazy(() => import('./pages/SemestersPage').then((m) => ({ default: m.SemestersPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
+const VolunteersPage = lazy(() => import('./pages/VolunteersPage').then((m) => ({ default: m.VolunteersPage })));
 
 function ProtectedRoute({
   children,
@@ -70,6 +72,7 @@ export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <Suspense fallback={<div role="status" className="min-h-[60vh] flex items-center justify-center"><div className="glass-panel rounded-full px-5 py-3 text-xs text-zinc-300"><span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-rose-400" />Loading YRC SYS 2.0…</div></div>}>
         <Routes>
           <Route path="/login" element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>} />
           <Route path="/register" element={<PublicOnlyRoute><RegisterPage /></PublicOnlyRoute>} />
@@ -85,6 +88,7 @@ export function App() {
           >
             <Route index element={<Navigate to="/dashboard" replace />} />
             <Route path="dashboard" element={<DashboardPage />} />
+            <Route path="convenors" element={<ConvenorsPage />} />
             <Route
               path="departments"
               element={
@@ -159,6 +163,7 @@ export function App() {
 
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate, useOutlet } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Award,
@@ -8,6 +8,8 @@ import {
   Building2,
   CalendarDays,
   ClipboardCheck,
+  ChevronLeft,
+  ChevronRight,
   GraduationCap,
   Layers,
   LayoutDashboard,
@@ -18,12 +20,13 @@ import {
   ShieldCheck,
   UserCircle2,
   Users,
+  UsersRound,
   X,
 } from 'lucide-react';
 import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../lib/api';
-import { AmbientBackground, YrcEmblem } from '../ui/GlassUI';
+import { AmbientBackground, YrcLogo } from '../ui/GlassUI';
 
 interface NavItem {
   to: string;
@@ -36,7 +39,9 @@ export function AppShell() {
   const { user, logout, hasPermission } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const outlet = useOutlet();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [unreadAnnouncements, setUnreadAnnouncements] = useState(0);
 
   useEffect(() => {
@@ -81,6 +86,12 @@ export function AppShell() {
       label: 'Volunteers',
       icon: <Users className="w-4 h-4" />,
       show: hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_ALL) || hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_DEPT),
+    },
+    {
+      to: '/convenors',
+      label: 'Student Convenors',
+      icon: <UsersRound className="w-4 h-4" />,
+      show: true,
     },
     {
       to: '/batches',
@@ -156,11 +167,11 @@ export function AppShell() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="app-frame min-h-screen flex flex-col">
       <AmbientBackground />
 
       {/* Dynamic Island Floating Header */}
-      <header className="sticky top-3 z-40 px-3 sm:px-6">
+      <header className="app-header sticky top-3 z-40 px-3 sm:px-6">
         <div className="mx-auto max-w-[1440px] dynamic-island-pill rounded-full px-3.5 py-2 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -171,8 +182,8 @@ export function AppShell() {
             >
               {mobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
-            <NavLink to="/dashboard" className="flex items-center gap-2.5 min-w-0">
-              <YrcEmblem size={32} />
+            <NavLink to="/dashboard" className="nav-brand flex items-center gap-3 min-w-0">
+              <YrcLogo size={36} />
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-display font-bold text-sm text-white tracking-tight">
@@ -202,7 +213,7 @@ export function AppShell() {
 
             <NavLink
               to="/announcements"
-              className="relative p-2 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-zinc-200 transition-colors"
+              className={({ isActive }) => `nav-link relative p-2 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-zinc-200 transition-colors ${isActive ? 'text-white' : ''}`}
               title="Announcements"
             >
               <Bell className="w-4 h-4" />
@@ -215,7 +226,7 @@ export function AppShell() {
 
             <NavLink
               to="/profile"
-              className="hidden sm:flex items-center gap-2 rounded-full pl-2 pr-3 py-1 bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 transition-colors"
+              className={({ isActive }) => `top-user hidden sm:flex items-center gap-2 rounded-full pl-2 pr-3 py-1 bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 transition-colors ${isActive ? 'border-[#C8102E]/50 bg-[#C8102E]/10' : ''}`}
             >
               <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#C8102E] to-[#D97706] text-[11px] font-bold text-white flex items-center justify-center">
                 {user.fullName.charAt(0).toUpperCase()}
@@ -237,45 +248,53 @@ export function AppShell() {
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-[1440px] flex-1 flex gap-6 px-3 sm:px-6 pt-5 pb-12">
+      <div className="app-content mx-auto w-full flex-1 flex gap-5 px-3 sm:px-6 pt-5 pb-12">
         {/* Desktop Glass Navigation Rail */}
-        <aside className="hidden lg:block w-60 shrink-0">
-          <div className="glass-panel rounded-2xl p-3 sticky top-20 space-y-1">
-            <div className="px-3 py-2 mb-1 border-b border-white/[0.07]">
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500">
-                Institutional Scope
-              </p>
-              <p className="text-xs font-medium text-amber-300/90 mt-0.5 truncate">
+        <aside className={`desktop-nav hidden lg:block shrink-0 transition-[width] duration-300 ${sidebarCollapsed ? 'w-[4.25rem]' : 'w-60'}`}>
+          <div className="glass-panel rounded-2xl p-2.5 space-y-1 min-h-[calc(100vh-6.5rem)]">
+            <div className={`flex items-center gap-2 px-2 py-2.5 mb-2 border-b border-white/[0.07] ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
+              {!sidebarCollapsed && <div className="min-w-0">
+                <p className="text-[9px] font-semibold uppercase tracking-[.16em] text-zinc-500">Institutional scope</p>
+                <p className="text-xs font-medium text-amber-300/90 mt-1 truncate">
                 {isSuperAdmin
                   ? 'University-Wide (KJU)'
                   : user.departmentNames.length > 0
                     ? user.departmentNames.join(', ')
                     : 'KJU Volunteer'}
-              </p>
+                </p>
+              </div>}
+              <button type="button" onClick={() => setSidebarCollapsed((v) => !v)} aria-label={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'} title={sidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'} className="shrink-0 p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[.07] transition-colors">
+                {sidebarCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+              </button>
             </div>
-            {navItems.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  `flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                    isActive
-                      ? 'bg-gradient-to-r from-[#C8102E]/25 to-[#C8102E]/5 text-white border border-[#C8102E]/40 shadow-[0_0_20px_-8px_rgba(200,16,46,0.7)]'
-                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] border border-transparent'
-                  }`
-                }
-              >
-                <span className="flex items-center gap-2.5">
-                  {item.icon}
-                  {item.label}
-                </span>
-                {item.to === '/announcements' && unreadAnnouncements > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#C8102E] text-white">
-                    {unreadAnnouncements}
+            {navItems.map((item, index) => {
+              const group = item.to === '/dashboard' ? 'Workspace'
+                : ['/departments', '/volunteers', '/convenors'].includes(item.to) ? 'Community'
+                : ['/events', '/attendance', '/qr-scanner'].includes(item.to) ? 'Operations'
+                : ['/batches', '/semesters', '/eligibility'].includes(item.to) ? 'Academic'
+                : ['/announcements', '/reports'].includes(item.to) ? 'Insights'
+                : 'Administration';
+              const previous = index > 0 ? navItems[index - 1] : null;
+              const previousGroup = previous ? (previous.to === '/dashboard' ? 'Workspace'
+                : ['/departments', '/volunteers', '/convenors'].includes(previous.to) ? 'Community'
+                : ['/events', '/attendance', '/qr-scanner'].includes(previous.to) ? 'Operations'
+                : ['/batches', '/semesters', '/eligibility'].includes(previous.to) ? 'Academic'
+                : ['/announcements', '/reports'].includes(previous.to) ? 'Insights' : 'Administration') : '';
+              return <React.Fragment key={item.to}>
+                {!sidebarCollapsed && group !== previousGroup && <p className="nav-section-label">{group}</p>}
+                <NavLink
+                  to={item.to}
+                  title={sidebarCollapsed ? item.label : undefined}
+                  className={({ isActive }) => `nav-link flex items-center justify-between gap-2.5 ${sidebarCollapsed ? 'justify-center px-2' : 'px-3'} py-2.5 rounded-xl text-xs font-medium transition-all ${isActive ? 'bg-gradient-to-r from-[#C8102E]/25 to-[#C8102E]/5 text-white border border-[#C8102E]/40 shadow-[0_0_20px_-8px_rgba(200,16,46,0.7)]' : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] border border-transparent'}`}
+                  aria-label={sidebarCollapsed ? item.label : undefined}
+                >
+                  <span className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-2.5'}`}>
+                    {item.icon}{!sidebarCollapsed && item.label}
                   </span>
-                )}
-              </NavLink>
-            ))}
+                  {!sidebarCollapsed && item.to === '/announcements' && unreadAnnouncements > 0 && <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[#C8102E] text-white">{unreadAnnouncements}</span>}
+                </NavLink>
+              </React.Fragment>;
+            })}
           </div>
         </aside>
 
@@ -298,7 +317,7 @@ export function AppShell() {
               >
                 <div className="flex items-center justify-between pb-3 mb-3 border-b border-white/10">
                   <div className="flex items-center gap-2.5">
-                    <YrcEmblem size={28} />
+                    <YrcLogo size={34} />
                     <span className="font-display font-bold text-sm text-white">YRC SYS 2.0</span>
                   </div>
                   <button
@@ -331,8 +350,16 @@ export function AppShell() {
         </AnimatePresence>
 
         {/* Main Viewport */}
-        <main className="flex-1 min-w-0">
-          <Outlet />
+        <main className="flex min-w-0 flex-1 flex-col">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={location.pathname} initial={{ opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.18 }} className="min-w-0 flex-1">
+              {outlet}
+            </motion.div>
+          </AnimatePresence>
+          <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-white/[.07] pt-5 text-[10px] text-zinc-500">
+            <div className="flex items-center gap-2.5"><YrcLogo size={20} /><span>YRC SYS 2.0 · Kristu Jayanti University</span></div>
+            <span>Institutional service portal</span>
+          </footer>
         </main>
       </div>
     </div>
