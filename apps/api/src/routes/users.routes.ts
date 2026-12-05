@@ -205,3 +205,79 @@ usersRouter.patch(
     res.json({ success: true, message: 'User account updated.' });
   }),
 );
+
+usersRouter.delete(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const userId = z.string().uuid().parse(req.params.id);
+    if (userId === req.authUser!.id) {
+      throw new AppError(400, 'SELF_DELETE_BLOCKED', 'You cannot permanently delete your own account.');
+    }
+
+    try {
+      await req.db.withTransaction(async (tx) => {
+        const targetRes = await tx.query<{
+          id: string;
+          email: string;
+          full_name: string;
+          status: string;
+          role_code: string;
+        }>(
+          `SELECT u.id, u.email, u.full_name, u.status, r.code AS role_code
+           FROM users u JOIN roles r ON r.id = u.role_id
+           WHERE u.id = $1 FOR UPDATE OF u`,
+          [userId],
+        );
+        const target = targetRes.rows[0];
+        if (!target) throw new AppError(404, 'USER_NOT_FOUND', 'User account not found.');
+        if (target.role_code === 'VOLUNTEER') {
+          throw new AppError(
+            409,
+            'VOLUNTEER_ACCOUNT_PROTECTED',
+            'Volunteer accounts cannot be permanently deleted because their volunteer profile and history must be retained. Suspend the account instead.',
+          );
+        }
+
+        if (target.role_code === 'SUPER_ADMIN' && target.status === 'ACTIVE') {
+          const activeAdmins = await tx.query<{ id: string }>(
+            `SELECT u.id
+             FROM users u JOIN roles r ON r.id = u.role_id
+             WHERE r.code = 'SUPER_ADMIN' AND u.status = 'ACTIVE'
+             ORDER BY u.id
+             FOR UPDATE OF u`,
+          );
+          if (activeAdmins.rows.length <= 1) {
+            throw new AppError(
+              409,
+              'LAST_ACTIVE_SUPER_ADMIN',
+              'The last active Super Admin cannot be permanently deleted. Create or activate another Super Admin first.',
+            );
+          }
+        }
+
+        await recordAuditLog(tx, {
+          actorUserId: req.authUser!.id,
+          action: 'USER_PERMANENTLY_DELETED',
+          entityType: 'user',
+          entityId: target.id,
+          metadata: { roleCode: target.role_code },
+          req,
+        });
+
+        await tx.query('DELETE FROM users WHERE id = $1', [target.id]);
+      });
+    } catch (err) {
+      const databaseError = err as { code?: string };
+      if (databaseError.code === '23503') {
+        throw new AppError(
+          409,
+          'USER_HAS_RETAINED_RECORDS',
+          'This account is linked to institutional history that must be retained. Suspend the account instead.',
+        );
+      }
+      throw err;
+    }
+
+    res.json({ success: true, message: 'User account permanently deleted.' });
+  }),
+);
