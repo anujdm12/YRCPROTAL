@@ -387,7 +387,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(reg2027.status).toBe(201);
     const approval2027 = await client.post(
       `/api/v1/volunteers/registrations/${reg2027.body.data.applicationId}/decision`,
-      { action: 'approve' },
+      { action: 'approve', emailOwnershipVerified: true },
       superAdminToken,
     );
     expect(approval2027.status).toBe(200);

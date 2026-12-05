@@ -210,7 +210,7 @@ departmentsRouter.post(
         fullName: z.string().trim().min(2).max(150).optional(),
         password: z.string().min(8).max(128).optional(),
         roleCode: z.enum(['DEPARTMENT_ADMIN', 'DEPARTMENT_LEADER', 'JOINT_SECRETARY']),
-        accountMode: z.enum(['create', 'existing']).default('existing'),
+        accountMode: z.enum(['create', 'existing']).default('create'),
       })
       .parse(req.body);
 

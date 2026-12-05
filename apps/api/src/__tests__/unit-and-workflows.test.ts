@@ -174,7 +174,7 @@ describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligib
     expect(reg.status).toBe(201);
     const approval = await client.post(
       `/api/v1/volunteers/registrations/${reg.body.data.applicationId}/decision`,
-      { action: 'approve' },
+      { action: 'approve', emailOwnershipVerified: true },
       superAdminToken,
     );
     expect(approval.status).toBe(200);
