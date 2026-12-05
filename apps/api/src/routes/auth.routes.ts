@@ -5,13 +5,14 @@ import {
   selfRegisterVolunteerSchema,
 } from '@yrc/shared';
 import { env } from '../config/env.js';
-import { loadAuthenticatedUser, requireAuth } from '../middleware/auth.js';
+import { extractBearerOrCookieToken, loadAuthenticatedUser, requireAuth } from '../middleware/auth.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { lockRegistrationDetails, normalizeMobileNumber } from '../utils/registration-lock.js';
 import {
   hashPassword,
   signAccessToken,
   signRefreshToken,
+  verifyAccessToken,
   verifyPassword,
   verifyRefreshToken,
 } from '../utils/crypto.js';
@@ -324,20 +325,50 @@ authRouter.get(
 
 authRouter.post(
   '/logout',
-  requireAuth,
   asyncHandler(async (req, res) => {
-    await req.db.query(`UPDATE users SET token_version = token_version + 1 WHERE id = $1`, [
-      req.authUser!.id,
-    ]);
+    // Always clear session cookies, even when the session has already expired, so a stale
+    // cookie can never linger in the browser and interfere with the next sign-in.
     res.clearCookie('yrc_access_token', { path: '/' });
     res.clearCookie('yrc_refresh_token', { path: '/' });
-    await recordAuditLog(req.db, {
-      actorUserId: req.authUser!.id,
-      action: 'AUTH_LOGOUT',
-      entityType: 'user',
-      entityId: req.authUser!.id,
-      req,
-    });
+
+    let session: { sub: string; tv: number } | null = null;
+    const accessToken = extractBearerOrCookieToken(req);
+    if (accessToken) {
+      try {
+        session = verifyAccessToken(accessToken);
+      } catch {
+        session = null;
+      }
+    }
+    if (!session) {
+      const match = (req.headers.cookie ?? '').match(/(?:^|;\s*)yrc_refresh_token=([^;]+)/);
+      if (match) {
+        try {
+          session = verifyRefreshToken(decodeURIComponent(match[1]));
+        } catch {
+          session = null;
+        }
+      }
+    }
+
+    if (session) {
+      const revoked = await req.db.query<{ id: string }>(
+        `UPDATE users SET token_version = token_version + 1
+         WHERE id = $1 AND token_version = $2
+         RETURNING id`,
+        [session.sub, session.tv],
+      );
+      if (revoked.rows[0]) {
+        await recordAuditLog(req.db, {
+          actorUserId: session.sub,
+          action: 'AUTH_LOGOUT',
+          entityType: 'user',
+          entityId: session.sub,
+          req,
+        });
+      }
+    }
+
     res.json({ success: true, message: 'Logged out and active tokens invalidated.' });
   }),
 );
