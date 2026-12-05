@@ -147,16 +147,6 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
         });
         return;
       }
-      if ((err as { code?: string })?.code === '42P01') {
-        res.status(503).json({
-          success: false,
-          error: {
-            code: 'DATABASE_MIGRATIONS_PENDING',
-            message: 'Database setup is incomplete. Apply the latest migrations before signing in.',
-          },
-        });
-        return;
-      }
       next(err);
     }
   });

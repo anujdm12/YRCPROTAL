@@ -8,13 +8,21 @@ function updatePendingRequests(delta: number) {
   pendingRequests = Math.max(0, pendingRequests + delta);
   const loading = pendingRequests > 0;
   loadingListeners.forEach((listener) => {
-    try { listener(loading); } catch { /* A UI listener must not affect request accounting. */ }
+    try {
+      listener(loading);
+    } catch (err) {
+      console.error('API loading listener failed:', err);
+    }
   });
 }
 
 export function subscribeToApiLoading(listener: (loading: boolean) => void): () => void {
   loadingListeners.add(listener);
-  try { listener(pendingRequests > 0); } catch { /* Isolate subscriber failures. */ }
+  try {
+    listener(pendingRequests > 0);
+  } catch (err) {
+    console.error('API loading listener failed:', err);
+  }
   return () => {
     loadingListeners.delete(listener);
   };

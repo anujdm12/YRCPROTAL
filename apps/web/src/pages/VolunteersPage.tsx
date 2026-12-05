@@ -212,8 +212,9 @@ export function VolunteersPage() {
       />
 
       {error && (
-        <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 p-3 text-xs text-rose-200">
-          {error}
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-rose-500/15 border border-rose-500/30 p-3 text-xs text-rose-200">
+          <span>{error}</span>
+          <button type="button" onClick={() => { void loadPendingRegistrations(); void loadVolunteers(); }} className="underline underline-offset-2">Retry refresh</button>
         </div>
       )}
 

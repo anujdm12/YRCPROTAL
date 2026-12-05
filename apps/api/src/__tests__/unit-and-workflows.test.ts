@@ -5,6 +5,7 @@ import type { DbPool } from '../db/client.js';
 import { seedInstitution } from '../db/seed.js';
 import { verifyMagicBytes } from '../middleware/upload.js';
 import { hashPassword, verifyPassword } from '../utils/crypto.js';
+import { lockRegistrationDetails } from '../utils/registration-lock.js';
 import { createTestPglitePool } from './pglite-adapter.js';
 
 function createClient(app: ReturnType<typeof createApp>) {
@@ -86,6 +87,29 @@ describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligib
     expect(verifyMagicBytes(fakePdf, 'application/pdf')).toBe(false);
     expect(verifyMagicBytes(pngBuf, 'image/png')).toBe(true);
     expect(verifyMagicBytes(csvWithNull, 'text/csv')).toBe(false);
+  });
+
+  it('2a. Concurrent registration operations serialize equivalent formatted mobile numbers', async () => {
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let signalHeld!: () => void;
+    const heldSignal = new Promise<void>((resolve) => { signalHeld = resolve; });
+    let secondAcquired = false;
+    const first = db.withTransaction(async (tx) => {
+      await lockRegistrationDetails(tx, '26BTEST101', 'first@example.test', '+91 98765 43210');
+      signalHeld();
+      await firstHeld;
+    });
+    await heldSignal;
+    const second = db.withTransaction(async (tx) => {
+      await lockRegistrationDetails(tx, '26BTEST102', 'second@example.test', ' +91 (98765) 43210 ');
+      secondAcquired = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(secondAcquired).toBe(false);
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(secondAcquired).toBe(true);
   });
 
   it('3. Department Leader & Joint Secretary enforce strict RBAC boundaries', async () => {
