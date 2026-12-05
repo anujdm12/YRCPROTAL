@@ -23,7 +23,35 @@ import { AppError, errorMiddleware } from './utils/errors.js';
 
 export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) {
   const app = express();
-  const allowedClientOrigins = env.clientOrigin.split(',').map((origin) => origin.trim().replace(/\/+$/, ''));
+  const normalizeOrigin = (origin: string) => origin.trim().replace(/\/+$/, '');
+  // Configured origins plus the URLs Netlify assigns to this deploy, so the site's own
+  // domains are always trusted even when CLIENT_ORIGIN is missing or out of date.
+  const allowedClientOrigins = [
+    ...env.clientOrigin.split(','),
+    process.env.URL,
+    process.env.DEPLOY_URL,
+    process.env.DEPLOY_PRIME_URL,
+  ]
+    .filter((origin): origin is string => Boolean(origin?.trim()))
+    .map(normalizeOrigin);
+
+  // A request whose Origin matches the host it was sent to is same-origin and never a CSRF risk.
+  const isSameOriginRequest = (req: express.Request, origin: string): boolean => {
+    let originHost: string;
+    try {
+      originHost = new URL(origin).host.toLowerCase();
+    } catch {
+      return false;
+    }
+    const forwardedHost = req.headers['x-forwarded-host'];
+    const candidateHosts = [
+      ...(Array.isArray(forwardedHost) ? forwardedHost : forwardedHost ? forwardedHost.split(',') : []),
+      req.headers.host,
+    ]
+      .filter((host): host is string => Boolean(host))
+      .map((host) => host.trim().toLowerCase());
+    return candidateHosts.includes(originHost);
+  };
   let registrationIdentityLimiter: ReturnType<typeof rateLimit> | undefined;
   app.set('trust proxy', 1);
 
@@ -106,7 +134,7 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
       const hasCookie = Boolean(req.headers.cookie?.includes('yrc_'));
       const origin = req.headers.origin;
       if (!hasAuthHeader && hasCookie && origin) {
-        if (!allowedClientOrigins.includes(origin.replace(/\/+$/, ''))) {
+        if (!allowedClientOrigins.includes(normalizeOrigin(origin)) && !isSameOriginRequest(req, origin)) {
           return next(new AppError(403, 'CSRF_ORIGIN_MISMATCH', 'Cross-origin request rejected.'));
         }
       }
