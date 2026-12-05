@@ -1,13 +1,16 @@
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { getDb, type DbPool } from './client.js';
 import { recalculateVolunteerEligibility } from '../services/eligibility.service.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
 export function getMigrationsDir(): string {
-  return path.resolve(__dirname, '../../../../db/migrations');
+  const candidates = [
+    path.resolve(process.cwd(), 'db/migrations'),
+    path.resolve(process.cwd(), '../../db/migrations'),
+    path.resolve(process.cwd(), '../../../../db/migrations'),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0];
 }
 
 export async function runMigrations(db: DbPool, migrationsDir = getMigrationsDir()): Promise<string[]> {
@@ -49,7 +52,7 @@ export async function runMigrations(db: DbPool, migrationsDir = getMigrationsDir
   return newlyApplied;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && path.parse(process.argv[1]).name === 'migrate') {
   const db = getDb();
   runMigrations(db)
     .then((applied) => {

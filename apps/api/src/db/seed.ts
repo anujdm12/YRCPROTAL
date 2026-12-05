@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { getDb, type DbPool } from './client.js';
 import { runMigrations } from './migrate.js';
 import { hashPassword } from '../utils/crypto.js';
@@ -149,7 +148,7 @@ export async function seedInstitution(db: DbPool): Promise<{ adminSeedState: 'cr
   return { adminSeedState };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && path.parse(process.argv[1]).name === 'seed') {
   const db = getDb();
   seedInstitution(db)
     .then(({ adminSeedState }) => {
