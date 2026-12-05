@@ -162,13 +162,11 @@ export function UsersPage() {
                         setDeleteTarget(u);
                         setDeleteConfirmation('');
                       }}
-                      disabled={u.id === currentUser?.id || u.role_code === 'VOLUNTEER'}
+                      disabled={u.id === currentUser?.id}
                       className={`${btnSecondaryCls} py-1 px-2.5 text-xs text-rose-300 disabled:cursor-not-allowed disabled:opacity-40`}
                       title={u.id === currentUser?.id
                         ? 'You cannot permanently delete your own account.'
-                        : u.role_code === 'VOLUNTEER'
-                          ? 'Volunteer profile and history must be retained.'
-                          : 'Permanently delete this staff account'}
+                        : 'Permanently delete this account'}
                     >
                       <Trash2 className="w-3 h-3" /> Delete
                     </button>
@@ -212,7 +210,7 @@ export function UsersPage() {
             <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-100">
               <p className="font-semibold">This action cannot be undone.</p>
               <p className="mt-1 text-xs text-rose-100/80">
-                The account for {deleteTarget.full_name} ({deleteTarget.email}) will be permanently removed. Accounts linked to retained institutional records will be blocked; volunteer accounts stay protected.
+                The account for {deleteTarget.full_name} ({deleteTarget.email}) will be permanently removed. A volunteer profile can be deleted only when no retained attendance, enrollment, eligibility, certificate, or other institutional history depends on it. Linked history will never be deleted.
               </p>
             </div>
             <label className="block text-xs font-medium text-zinc-300">

@@ -167,6 +167,147 @@ batchesRouter.patch(
   }),
 );
 
+// Edit the schedule fields for one semester slot without changing progression state.
+batchesRouter.patch(
+  '/:id/semesters/:batchSemesterId',
+  requirePermission(PERMISSIONS.BATCHES_MANAGE),
+  asyncHandler(async (req, res) => {
+    const batchId = z.string().uuid().parse(req.params.id);
+    const batchSemesterId = z.string().uuid().parse(req.params.batchSemesterId);
+    const input = z.object({
+      academicYear: z.string().trim().min(4).max(20).optional(),
+      startDate: z.string().date().nullable().optional(),
+      endDate: z.string().date().nullable().optional(),
+    }).refine((value) => Object.keys(value).length > 0, 'Provide at least one schedule field.').parse(req.body);
+
+    const existing = await req.db.query<{ id: string; start_date: string | null; end_date: string | null }>(
+      'SELECT id, start_date, end_date FROM batch_semesters WHERE id = $1 AND batch_id = $2',
+      [batchSemesterId, batchId],
+    );
+    const slot = existing.rows[0];
+    if (!slot) throw new AppError(404, 'BATCH_SEMESTER_NOT_FOUND', 'Semester slot not found for this batch.');
+
+    const startDate = input.startDate === undefined ? slot.start_date : input.startDate;
+    const endDate = input.endDate === undefined ? slot.end_date : input.endDate;
+    if (startDate && endDate && startDate > endDate) {
+      throw new AppError(400, 'INVALID_SEMESTER_DATES', 'Semester end date must be on or after its start date.');
+    }
+
+    const updated = await req.db.query(
+      `UPDATE batch_semesters
+       SET academic_year = COALESCE($1, academic_year), start_date = $2, end_date = $3, updated_at = NOW()
+       WHERE id = $4 AND batch_id = $5
+       RETURNING *`,
+      [input.academicYear, startDate, endDate, batchSemesterId, batchId],
+    );
+    await recordAuditLog(req.db, {
+      actorUserId: req.authUser!.id,
+      action: 'BATCH_SEMESTER_SCHEDULE_UPDATED',
+      entityType: 'batch_semester',
+      entityId: batchSemesterId,
+      metadata: input,
+      req,
+    });
+    res.json({ success: true, data: updated.rows[0] });
+  }),
+);
+
+// Add an unused semester definition as an upcoming slot in an existing batch.
+batchesRouter.post(
+  '/:id/semesters',
+  requirePermission(PERMISSIONS.BATCHES_MANAGE),
+  asyncHandler(async (req, res) => {
+    const batchId = z.string().uuid().parse(req.params.id);
+    const input = z.object({
+      semesterId: z.string().uuid(),
+      academicYear: z.string().trim().min(4).max(20),
+    }).parse(req.body);
+
+    const created = await req.db.withTransaction(async (tx) => {
+      const batchRes = await tx.query<{ id: string; name: string }>(
+        'SELECT id, name FROM academic_batches WHERE id = $1 FOR UPDATE',
+        [batchId],
+      );
+      if (!batchRes.rows[0]) throw new AppError(404, 'BATCH_NOT_FOUND', 'Academic batch not found.');
+      const definition = await tx.query<{ id: string; semester_number: number }>(
+        'SELECT id, semester_number FROM semesters WHERE id = $1',
+        [input.semesterId],
+      );
+      if (!definition.rows[0]) throw new AppError(404, 'SEMESTER_NOT_FOUND', 'Semester definition not found.');
+      const duplicate = await tx.query<{ id: string }>(
+        'SELECT id FROM batch_semesters WHERE batch_id = $1 AND semester_id = $2',
+        [batchId, input.semesterId],
+      );
+      if (duplicate.rows[0]) throw new AppError(409, 'SEMESTER_SLOT_EXISTS', 'This semester already exists in the selected batch.');
+
+      const inserted = await tx.query<{ id: string }>(
+        `INSERT INTO batch_semesters (batch_id, semester_id, academic_year, is_current, status)
+         VALUES ($1, $2, $3, FALSE, 'UPCOMING') RETURNING id`,
+        [batchId, input.semesterId, input.academicYear],
+      );
+      const slotId = inserted.rows[0].id;
+      await tx.query(
+        `INSERT INTO credit_requirements (
+           name, batch_id, semester_id, batch_semester_id,
+           min_approved_activities, require_icrc_certificate, is_default, is_active, created_by
+         ) VALUES ($1, $2, $3, $4, 2, TRUE, TRUE, TRUE, $5)`,
+        [`${batchRes.rows[0].name} — Sem ${definition.rows[0].semester_number} Policy`, batchId, input.semesterId, slotId, req.authUser!.id],
+      );
+      await recordAuditLog(tx, {
+        actorUserId: req.authUser!.id,
+        action: 'BATCH_SEMESTER_ADDED',
+        entityType: 'batch_semester',
+        entityId: slotId,
+        metadata: { batchId, semesterId: input.semesterId, academicYear: input.academicYear },
+        req,
+      });
+      return slotId;
+    });
+    res.status(201).json({ success: true, data: { id: created } });
+  }),
+);
+
+// Delete only empty upcoming slots; database foreign keys protect retained history.
+batchesRouter.delete(
+  '/:id/semesters/:batchSemesterId',
+  requirePermission(PERMISSIONS.BATCHES_MANAGE),
+  asyncHandler(async (req, res) => {
+    const batchId = z.string().uuid().parse(req.params.id);
+    const batchSemesterId = z.string().uuid().parse(req.params.batchSemesterId);
+    try {
+      await req.db.withTransaction(async (tx) => {
+        const slotRes = await tx.query<{ id: string; semester_number: number; is_current: boolean; status: string }>(
+          `SELECT bs.id, bs.is_current, bs.status, s.semester_number
+           FROM batch_semesters bs JOIN semesters s ON s.id = bs.semester_id
+           WHERE bs.id = $1 AND bs.batch_id = $2 FOR UPDATE OF bs`,
+          [batchSemesterId, batchId],
+        );
+        const slot = slotRes.rows[0];
+        if (!slot) throw new AppError(404, 'BATCH_SEMESTER_NOT_FOUND', 'Semester slot not found for this batch.');
+        if (slot.is_current || slot.status !== 'UPCOMING') {
+          throw new AppError(409, 'SEMESTER_SLOT_NOT_REMOVABLE', 'Only upcoming, non-current semester slots can be deleted.');
+        }
+
+        await tx.query('DELETE FROM batch_semesters WHERE id = $1', [batchSemesterId]);
+        await recordAuditLog(tx, {
+          actorUserId: req.authUser!.id,
+          action: 'BATCH_SEMESTER_DELETED',
+          entityType: 'batch_semester',
+          entityId: batchSemesterId,
+          metadata: { batchId, semesterNumber: slot.semester_number },
+          req,
+        });
+      });
+    } catch (err) {
+      if ((err as { code?: string }).code === '23503') {
+        throw new AppError(409, 'SEMESTER_SLOT_HAS_HISTORY', 'This semester slot is linked to existing institutional records and cannot be deleted.');
+      }
+      throw err;
+    }
+    res.json({ success: true, message: 'Upcoming semester slot deleted.' });
+  }),
+);
+
 // Progress a batch to a target semester independently (snapshots closing semester eligibility & creates historical enrollment records)
 batchesRouter.post(
   '/:id/advance-semester',

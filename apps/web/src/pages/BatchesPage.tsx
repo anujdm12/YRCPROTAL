@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRightCircle, Layers, Plus } from 'lucide-react';
+import { ArrowRightCircle, Layers, Pencil, Plus } from 'lucide-react';
 import { PERMISSIONS } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, api } from '../lib/api';
@@ -18,6 +18,8 @@ export function BatchesPage() {
   const [batches, setBatches] = useState<any[]>([]);
   const [semDefs, setSemDefs] = useState<any[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [scheduleTarget, setScheduleTarget] = useState<{ batch: any; semester: any } | null>(null);
+  const [scheduleForm, setScheduleForm] = useState({ academicYear: '', startDate: '', endDate: '' });
   const [progressTarget, setProgressTarget] = useState<{ batch: any; targetSemesterId: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,6 +73,32 @@ export function BatchesPage() {
       load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to advance semester.');
+    }
+  };
+
+  const openScheduleEditor = (batch: any, semester: any) => {
+    setScheduleTarget({ batch, semester });
+    setScheduleForm({
+      academicYear: semester.academic_year ?? '',
+      startDate: semester.start_date?.slice(0, 10) ?? '',
+      endDate: semester.end_date?.slice(0, 10) ?? '',
+    });
+  };
+
+  const handleScheduleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scheduleTarget) return;
+    setError(null);
+    try {
+      await api.patch(`/batches/${scheduleTarget.batch.id}/semesters/${scheduleTarget.semester.id}`, {
+        academicYear: scheduleForm.academicYear,
+        startDate: scheduleForm.startDate || null,
+        endDate: scheduleForm.endDate || null,
+      });
+      setScheduleTarget(null);
+      load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to update semester schedule.');
     }
   };
 
@@ -144,9 +172,27 @@ export function BatchesPage() {
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="font-bold text-white">{bs.semester_label}</span>
-                    <StatusBadge status={bs.is_current ? 'ACTIVE' : bs.status} />
+                    <div className="flex items-center gap-1">
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => openScheduleEditor(b, bs)}
+                          className="rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                          aria-label={`Edit ${bs.semester_label} schedule for ${b.name}`}
+                          title="Edit semester schedule"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
+                      <StatusBadge status={bs.is_current ? 'ACTIVE' : bs.status} />
+                    </div>
                   </div>
                   <p className="text-zinc-400 font-mono text-[11px] mt-1">{bs.academic_year}</p>
+                  {(bs.start_date || bs.end_date) && (
+                    <p className="text-zinc-500 text-[10px] mt-1">
+                      {bs.start_date?.slice(0, 10) ?? 'Start TBD'} – {bs.end_date?.slice(0, 10) ?? 'End TBD'}
+                    </p>
+                  )}
                   <p className="text-zinc-500 text-[11px] mt-1">
                     Min Acts: {bs.min_approved_activities ?? 2} • ICRC: {bs.require_icrc_certificate === false ? 'Opt' : 'Req'}
                   </p>
@@ -213,6 +259,33 @@ export function BatchesPage() {
             <button type="submit" className={`${btnPrimaryCls} w-full`}>
               Confirm Semester Progression & Snapshot
             </button>
+          </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(scheduleTarget)}
+        onClose={() => setScheduleTarget(null)}
+        title={`Edit ${scheduleTarget?.semester.semester_label ?? 'Semester'} Schedule`}
+      >
+        {scheduleTarget && (
+          <form onSubmit={handleScheduleSave} className="space-y-4">
+            <p className="text-xs text-zinc-400">{scheduleTarget.batch.name} · Schedule fields only; semester progression status is managed with Progress Batch Semester.</p>
+            <div>
+              <label className="mb-1 block text-xs text-zinc-300">Academic Year</label>
+              <input required value={scheduleForm.academicYear} onChange={(e) => setScheduleForm({ ...scheduleForm, academicYear: e.target.value })} className={inputCls} placeholder="2026-2027" />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs text-zinc-300">Start Date</label>
+                <input type="date" value={scheduleForm.startDate} onChange={(e) => setScheduleForm({ ...scheduleForm, startDate: e.target.value })} className={inputCls} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-zinc-300">End Date</label>
+                <input type="date" value={scheduleForm.endDate} onChange={(e) => setScheduleForm({ ...scheduleForm, endDate: e.target.value })} className={inputCls} />
+              </div>
+            </div>
+            <button type="submit" className={`${btnPrimaryCls} w-full`}>Save Semester Schedule</button>
           </form>
         )}
       </Modal>

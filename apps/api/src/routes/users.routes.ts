@@ -230,14 +230,6 @@ usersRouter.delete(
         );
         const target = targetRes.rows[0];
         if (!target) throw new AppError(404, 'USER_NOT_FOUND', 'User account not found.');
-        if (target.role_code === 'VOLUNTEER') {
-          throw new AppError(
-            409,
-            'VOLUNTEER_ACCOUNT_PROTECTED',
-            'Volunteer accounts cannot be permanently deleted because their volunteer profile and history must be retained. Suspend the account instead.',
-          );
-        }
-
         if (target.role_code === 'SUPER_ADMIN' && target.status === 'ACTIVE') {
           const activeAdmins = await tx.query<{ id: string }>(
             `SELECT u.id
@@ -263,6 +255,17 @@ usersRouter.delete(
           metadata: { roleCode: target.role_code },
           req,
         });
+
+        if (target.role_code === 'VOLUNTEER') {
+          const volunteer = await tx.query<{ id: string }>(
+            'SELECT id FROM volunteers WHERE user_id = $1 FOR UPDATE',
+            [target.id],
+          );
+          if (volunteer.rows[0]) {
+            // RESTRICT foreign keys keep any volunteer with recorded history from being deleted.
+            await tx.query('DELETE FROM volunteers WHERE id = $1', [volunteer.rows[0].id]);
+          }
+        }
 
         await tx.query('DELETE FROM users WHERE id = $1', [target.id]);
       });
