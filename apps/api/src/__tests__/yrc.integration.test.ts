@@ -123,8 +123,8 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
 
   it('2. Super Admin login & permanent institutional lock verification', async () => {
     const loginRes = await client.post('/api/v1/auth/login', {
-      email: 'yrc.admin@kristujayanti.com',
-      password: 'ChangeMe@KJU2026!',
+      email: 'admin.test@example.invalid',
+      password: 'test-only-password-123',
     });
     expect(loginRes.status).toBe(200);
     expect(loginRes.body.data.user.role).toBe('SUPER_ADMIN');
@@ -132,7 +132,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
 
     const sessionRes = await client.get('/api/v1/auth/me', superAdminToken);
     expect(sessionRes.status).toBe(200);
-    expect(sessionRes.body.data.user.email).toBe('yrc.admin@kristujayanti.com');
+    expect(sessionRes.body.data.user.email).toBe('admin.test@example.invalid');
 
     const lockRes = await client.patch(
       '/api/v1/settings/institution_name',
@@ -151,7 +151,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       `INSERT INTO departments (code, name, status) VALUES ('CSTD', 'Custom Computational Studies', 'ACTIVE') RETURNING id`,
     );
     const user = await db.query<{ id: string }>(
-      `SELECT id FROM users WHERE email = 'yrc.admin@kristujayanti.com'`,
+      `SELECT id FROM users WHERE email = 'admin.test@example.invalid'`,
     );
     const role = await db.query<{ id: string }>(`SELECT id FROM roles WHERE code = 'DEPARTMENT_ADMIN'`);
     await db.query(

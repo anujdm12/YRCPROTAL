@@ -8,8 +8,8 @@ export async function seedInstitution(db: DbPool): Promise<{ adminSeedState: 'cr
   await runMigrations(db);
 
   const isTest = process.env.NODE_ENV === 'test';
-  const adminEmail = process.env.SEED_SUPER_ADMIN_EMAIL ?? (isTest ? 'yrc.admin@kristujayanti.com' : '');
-  const adminPassword = process.env.SEED_SUPER_ADMIN_PASSWORD ?? (isTest ? 'ChangeMe@KJU2026!' : '');
+  const adminEmail = process.env.SEED_SUPER_ADMIN_EMAIL ?? (isTest ? 'admin.test@example.invalid' : '');
+  const adminPassword = process.env.SEED_SUPER_ADMIN_PASSWORD ?? (isTest ? 'test-only-password-123' : '');
   const adminName = process.env.SEED_SUPER_ADMIN_NAME ?? 'Dr. YRC Institutional Coordinator';
   const resetExistingAdminPassword = process.env.SEED_SUPER_ADMIN_RESET_PASSWORD === 'true';
   if (!adminEmail || !adminPassword) {

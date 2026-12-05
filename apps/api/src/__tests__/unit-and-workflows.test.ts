@@ -61,8 +61,8 @@ describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligib
     await seedInstitution(db);
     client = createClient(createApp(db, { disableRateLimit: true }));
     const login = await client.post('/api/v1/auth/login', {
-      email: 'yrc.admin@kristujayanti.com',
-      password: 'ChangeMe@KJU2026!',
+      email: 'admin.test@example.invalid',
+      password: 'test-only-password-123',
     });
     superAdminToken = login.body.data.accessToken;
   });
