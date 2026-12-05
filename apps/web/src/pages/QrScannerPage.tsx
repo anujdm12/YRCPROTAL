@@ -41,10 +41,20 @@ export function QrScannerPage() {
 
   const submitQrOrReg = async (tokenOrReg: string) => {
     if (!eventId || !tokenOrReg.trim()) return;
+    const rawValue = tokenOrReg.trim();
+    let lookupValue = rawValue;
+    try {
+      const parsed = new URL(rawValue);
+      const match = parsed.pathname.match(/\/student\/([^/]+)\/?$/i);
+      if (match) lookupValue = decodeURIComponent(match[1]);
+    } catch {
+      const match = rawValue.match(/^\/student\/([^/?#]+)\/?$/i);
+      if (match) lookupValue = decodeURIComponent(match[1]);
+    }
     try {
       const res = await api.post<any>('/attendance/scan-qr', {
         eventId,
-        qrTokenOrRegNo: tokenOrReg.trim(),
+        qrTokenOrRegNo: lookupValue,
         deviceInfo: navigator.userAgent.slice(0, 120),
       });
       setLastResult({
@@ -140,19 +150,19 @@ export function QrScannerPage() {
               id="kju-yrc-qr-reader"
               className="w-full min-h-[240px] rounded-2xl bg-black/50 border border-white/10 overflow-hidden flex items-center justify-center text-xs text-zinc-500"
             >
-              {!cameraActive && 'Camera preview inactive — click Start Camera Scanner or use Token/Reg No fallback below'}
+              {!cameraActive && 'Camera preview inactive — scan the QR code on the volunteer’s university ID, or enter their registration number below'}
             </div>
           </div>
 
           <form onSubmit={handleManualSubmit} className="pt-3 border-t border-white/10 space-y-2.5">
             <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              3. Handheld QR / Registration Number Fallback
+              3. Registration Number Fallback
             </label>
             <div className="flex gap-2">
               <input
                 value={manualInput}
                 onChange={(e) => setManualInput(e.target.value)}
-                placeholder="Scan QR token (KJU-YRC-...) or enter Reg No"
+                placeholder="Enter university registration number"
                 className={`${inputCls} font-mono`}
               />
               <button type="submit" disabled={!eventId} className={btnPrimaryCls}>

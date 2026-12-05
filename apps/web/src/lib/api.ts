@@ -1,6 +1,33 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
 
 let inMemoryToken: string | null = null;
+let pendingRequests = 0;
+const loadingListeners = new Set<(loading: boolean) => void>();
+
+function updatePendingRequests(delta: number) {
+  pendingRequests = Math.max(0, pendingRequests + delta);
+  const loading = pendingRequests > 0;
+  loadingListeners.forEach((listener) => {
+    try { listener(loading); } catch { /* A UI listener must not affect request accounting. */ }
+  });
+}
+
+export function subscribeToApiLoading(listener: (loading: boolean) => void): () => void {
+  loadingListeners.add(listener);
+  try { listener(pendingRequests > 0); } catch { /* Isolate subscriber failures. */ }
+  return () => {
+    loadingListeners.delete(listener);
+  };
+}
+
+export async function withGlobalLoading<T>(operation: () => Promise<T>): Promise<T> {
+  updatePendingRequests(1);
+  try {
+    return await operation();
+  } finally {
+    updatePendingRequests(-1);
+  }
+}
 
 export function setAccessToken(token: string | null) {
   inMemoryToken = token;
@@ -25,63 +52,68 @@ export async function apiRequest<T = unknown>(
   path: string,
   options: RequestInit & { raw?: boolean } = {},
 ): Promise<T> {
-  const headers = new Headers(options.headers);
-  if (inMemoryToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${inMemoryToken}`);
-  }
-  if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
+  updatePendingRequests(1);
+  try {
+    const headers = new Headers(options.headers);
+    if (inMemoryToken && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${inMemoryToken}`);
+    }
+    if (!(options.body instanceof FormData) && options.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
 
-  let res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
-
-  // Attempt silent refresh once on 401 except for login/register/refresh itself
-  if (
-    res.status === 401 &&
-    !path.startsWith('/auth/login') &&
-    !path.startsWith('/auth/register') &&
-    !path.startsWith('/auth/refresh')
-  ) {
-    const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
-      method: 'POST',
+    let res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
       credentials: 'include',
     });
-    if (refreshRes.ok) {
-      const refreshJson = await refreshRes.json();
-      if (refreshJson?.data?.accessToken) {
-        setAccessToken(refreshJson.data.accessToken);
-        headers.set('Authorization', `Bearer ${refreshJson.data.accessToken}`);
-        res = await fetch(`${API_BASE}${path}`, {
-          ...options,
-          headers,
-          credentials: 'include',
-        });
+
+    // Attempt silent refresh once on 401 except for login/register/refresh itself
+    if (
+      res.status === 401 &&
+      !path.startsWith('/auth/login') &&
+      !path.startsWith('/auth/register') &&
+      !path.startsWith('/auth/refresh')
+    ) {
+      const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (refreshRes.ok) {
+        const refreshJson = await refreshRes.json();
+        if (refreshJson?.data?.accessToken) {
+          setAccessToken(refreshJson.data.accessToken);
+          headers.set('Authorization', `Bearer ${refreshJson.data.accessToken}`);
+          res = await fetch(`${API_BASE}${path}`, {
+            ...options,
+            headers,
+            credentials: 'include',
+          });
+        }
       }
     }
-  }
 
-  if (options.raw) {
-    if (!res.ok) {
-      throw new ApiError(res.status, 'REQUEST_FAILED', `Request failed with status ${res.status}`);
+    if (options.raw) {
+      if (!res.ok) {
+        throw new ApiError(res.status, 'REQUEST_FAILED', `Request failed with status ${res.status}`);
+      }
+      return res as unknown as T;
     }
-    return res as unknown as T;
-  }
 
-  const json = await res.json().catch(() => null);
-  if (!res.ok || !json?.success) {
-    throw new ApiError(
-      res.status,
-      json?.error?.code ?? 'REQUEST_FAILED',
-      json?.error?.message ?? `Request failed (${res.status})`,
-      json?.error?.details,
-    );
-  }
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiError(
+        res.status,
+        json?.error?.code ?? 'REQUEST_FAILED',
+        json?.error?.message ?? `Request failed (${res.status})`,
+        json?.error?.details,
+      );
+    }
 
-  return json.data as T;
+    return json.data as T;
+  } finally {
+    updatePendingRequests(-1);
+  }
 }
 
 export const api = {

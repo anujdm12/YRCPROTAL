@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import { KeyRound, Save, UserCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, api } from '../lib/api';
@@ -121,24 +120,6 @@ export function ProfilePage() {
           </form>
         </GlassCard>
 
-        {volunteerProfile && (
-          <GlassCard mirror className="flex flex-col items-center justify-center text-center space-y-3">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-amber-300">
-              Kristu Jayanti University (KJU)
-            </p>
-            <h3 className="font-display font-bold text-white">Official YRC QR ID Pass</h3>
-            <div className="p-4 rounded-2xl bg-white shadow-xl">
-              <QRCodeSVG value={volunteerProfile.qr_token} size={170} />
-            </div>
-            <p className="font-mono font-bold text-base text-white">
-              {volunteerProfile.registration_number}
-            </p>
-            <p className="text-xs text-zinc-300">
-              {volunteerProfile.department_name} • {volunteerProfile.batch_code} Batch
-            </p>
-            <p className="text-[11px] font-mono text-zinc-500 break-all">{volunteerProfile.qr_token}</p>
-          </GlassCard>
-        )}
       </div>
     </div>
   );

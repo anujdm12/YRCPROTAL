@@ -48,16 +48,12 @@ export async function recalculateVolunteerEligibility(
   let certificateRequired = reqRes.rows[0]?.require_icrc_certificate ?? true;
 
   if (!reqRes.rows[0]) {
-    const settingsRes = await db.query<{ key: string; value_json: unknown }>(
-      `SELECT key, value_json FROM system_settings WHERE key IN ('default_min_activities', 'default_require_icrc_certificate')`,
+    const settingsRes = await db.query<{ value_json: unknown }>(
+      `SELECT value_json FROM system_settings WHERE key = 'default_min_activities'`,
     );
-    for (const s of settingsRes.rows) {
-      if (s.key === 'default_min_activities' && typeof s.value_json === 'number') {
-        activitiesRequired = s.value_json;
-      }
-      if (s.key === 'default_require_icrc_certificate' && typeof s.value_json === 'boolean') {
-        certificateRequired = s.value_json;
-      }
+    const defaultMinActivities = settingsRes.rows[0]?.value_json;
+    if (typeof defaultMinActivities === 'number') {
+      activitiesRequired = defaultMinActivities;
     }
   }
 

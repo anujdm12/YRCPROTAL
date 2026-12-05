@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { AuthenticatedUser } from '@yrc/shared';
-import { api, setAccessToken } from '../lib/api';
+import { ApiError, api, setAccessToken } from '../lib/api';
 
 interface VolunteerProfileSummary {
   id: string;
@@ -29,7 +29,7 @@ interface AuthContextValue {
   volunteerProfile: VolunteerProfileSummary | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (payload: Record<string, unknown>) => Promise<void>;
+  register: (payload: Record<string, unknown> & { confirmPassword: string; termsAccepted: boolean }) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   hasPermission: (perm: string) => boolean;
@@ -50,17 +50,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }>('/auth/me');
       setUser(data.user);
       setVolunteerProfile(data.volunteerProfile);
-    } catch {
-      setUser(null);
-      setVolunteerProfile(null);
-      setAccessToken(null);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setUser(null);
+        setVolunteerProfile(null);
+        setAccessToken(null);
+      }
+      if (err instanceof ApiError) throw err;
+      throw new Error('Sign-in reached the server, but the account session could not be loaded. Check the API and database setup, then try again.');
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    refreshUser();
+    refreshUser().catch(() => {
+      // A missing session during initial app startup is expected; login surfaces failures explicitly.
+    });
   }, [refreshUser]);
 
   const login = async (email: string, password: string) => {
@@ -70,17 +76,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     setAccessToken(data.accessToken);
     setUser(data.user);
-    await refreshUser();
+    setVolunteerProfile(null);
+    try {
+      await refreshUser();
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) throw err;
+      setUser(data.user);
+      setVolunteerProfile(null);
+    }
   };
 
-  const register = async (payload: Record<string, unknown>) => {
-    const data = await api.post<{ accessToken: string; user: AuthenticatedUser }>(
-      '/auth/register',
-      payload,
-    );
-    setAccessToken(data.accessToken);
-    setUser(data.user);
-    await refreshUser();
+  const register = async ({
+    confirmPassword,
+    termsAccepted,
+    ...payload
+  }: Record<string, unknown> & { confirmPassword: string; termsAccepted: boolean }) => {
+    await api.post('/auth/register', { ...payload, confirmPassword, termsAccepted });
   };
 
   const logout = async () => {

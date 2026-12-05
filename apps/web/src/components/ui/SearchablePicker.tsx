@@ -30,10 +30,11 @@ export function SearchablePicker({
   className?: string;
 }) {
   const listId = useId();
+  const pickerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const lastValue = useRef(value);
+  const activeOptionRef = useRef<HTMLButtonElement>(null);
   const selected = options.find((option) => option.id === value && !option.disabled);
-  const [query, setQuery] = useState(selected?.label ?? '');
+  const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const filtered = useMemo(() => {
@@ -41,25 +42,23 @@ export function SearchablePicker({
     if (!needle) return options;
     return options.filter((option) => `${option.label} ${option.detail ?? ''} ${option.keywords ?? ''}`.toLocaleLowerCase().includes(needle));
   }, [options, query]);
-
-  useEffect(() => {
-    if (lastValue.current !== value) {
-      if (value || !open) setQuery(selected?.label ?? '');
-      lastValue.current = value;
-    } else if (value && query !== selected?.label) {
-      setQuery(selected?.label ?? '');
-    }
-  }, [open, query, selected?.label, value]);
+  const activeOption = open && activeIndex >= 0 ? filtered[activeIndex] : undefined;
+  const optionDomId = (optionId: string) => `${listId}-option-${encodeURIComponent(optionId)}`;
 
   useEffect(() => {
     inputRef.current?.setCustomValidity(value && selected ? '' : required ? 'Choose an available option from the list.' : '');
   }, [required, selected, value]);
 
+  useEffect(() => {
+    if (activeOption) activeOptionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeOption]);
+
   const selectOption = (option: SearchableOption) => {
     if (option.disabled) return;
     onChange(option.id);
-    setQuery(option.label);
+    setQuery('');
     setOpen(false);
+    setActiveIndex(-1);
     inputRef.current?.setCustomValidity('');
   };
 
@@ -76,11 +75,20 @@ export function SearchablePicker({
       selectOption(filtered[activeIndex]);
     } else if (event.key === 'Escape') {
       setOpen(false);
+      setActiveIndex(-1);
     }
   };
 
   return (
-    <div className="relative">
+    <div
+      ref={pickerRef}
+      className="relative"
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setOpen(false);
+        setActiveIndex(-1);
+      }}
+    >
       <Search className="pointer-events-none absolute left-3.5 top-3.5 z-10 h-4 w-4 text-zinc-500" aria-hidden="true" />
       <input
         ref={inputRef}
@@ -89,16 +97,22 @@ export function SearchablePicker({
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={listId}
+        aria-activedescendant={activeOption ? optionDomId(activeOption.id) : undefined}
         aria-required={required}
         autoComplete="off"
-        required={required}
+        required={required && !selected}
         disabled={disabled}
-        value={query}
-        onFocus={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 120)}
+        value={open ? query : selected?.label ?? ''}
+        onFocus={(event) => {
+          if (!open) {
+            setQuery('');
+            setActiveIndex(-1);
+            event.currentTarget.select();
+          }
+        }}
         onChange={(event) => {
           setQuery(event.target.value);
-      setActiveIndex(-1);
+          setActiveIndex(-1);
           setOpen(true);
           if (value) onChange('');
         }}
@@ -113,7 +127,14 @@ export function SearchablePicker({
         aria-expanded={open}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
-          setOpen((current) => !current);
+          if (open) {
+            setOpen(false);
+            setActiveIndex(-1);
+          } else {
+            setQuery('');
+            setActiveIndex(-1);
+            setOpen(true);
+          }
           inputRef.current?.focus();
         }}
         className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-2 text-zinc-400 transition hover:bg-white/[.06] hover:text-white"
@@ -125,9 +146,10 @@ export function SearchablePicker({
           {filtered.length === 0 ? (
             <li className="px-3 py-2.5 text-xs text-zinc-500">No matching options</li>
           ) : filtered.map((option, index) => (
-            <li key={option.id} role="option" aria-selected={option.id === value} aria-disabled={option.disabled}>
+            <li id={optionDomId(option.id)} key={option.id} role="option" aria-selected={option.id === value} aria-disabled={option.disabled}>
               <button
                 type="button"
+                ref={index === activeIndex ? activeOptionRef : undefined}
                 disabled={option.disabled}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => selectOption(option)}

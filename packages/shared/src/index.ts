@@ -15,12 +15,14 @@ export type RoleCode = (typeof ROLES)[keyof typeof ROLES];
 
 export const PERMISSIONS = {
   USERS_MANAGE: 'users:manage',
+  USERS_RESET_PASSWORDS: 'users:reset_passwords',
   DEPARTMENTS_CREATE_EDIT: 'departments:create_edit',
   DEPARTMENTS_VIEW_ALL: 'departments:view_all',
   DEPARTMENTS_MANAGE_ASSIGNED: 'departments:manage_assigned',
   VOLUNTEERS_VIEW_ALL: 'volunteers:view_all',
   VOLUNTEERS_VIEW_DEPT: 'volunteers:view_dept',
   VOLUNTEERS_CREATE_EDIT_DEPT: 'volunteers:create_edit_dept',
+  VOLUNTEERS_REVIEW_REGISTRATIONS: 'volunteers:review_registrations',
   VOLUNTEERS_SELF_PROFILE_EDIT: 'volunteers:self_profile_edit',
   BATCHES_MANAGE: 'batches:manage',
   BATCHES_ASSIGN_VOLUNTEERS: 'batches:assign_volunteers',
@@ -52,16 +54,29 @@ export const loginSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters'),
 });
 
+export const mobileNumberSchema = z
+  .string()
+  .trim()
+  .regex(/^\+?[0-9().\- ]{1,60}$/)
+  .refine((mobile) => (mobile.match(/\d/g) ?? []).length >= 10, 'Enter a valid mobile number')
+  .refine((mobile) => mobile.replace(/[^0-9+]/g, '').length <= 30, 'Mobile number is too long');
+
 export const selfRegisterVolunteerSchema = z.object({
   fullName: z.string().trim().min(2).max(150),
+  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   registrationNumber: z.string().trim().min(4).max(50).regex(/^[A-Za-z0-9_-]+$/, 'Alphanumeric registration number required'),
   departmentId: z.string().uuid('Select a valid department'),
   course: z.string().trim().min(2).max(120),
   batchId: z.string().uuid('Select a valid academic batch'),
-  email: z.string().trim().email(),
-  mobileNumber: z.string().trim().min(10).max(20),
+  email: z.string().trim().email().refine((email) => email.toLowerCase().endsWith('@kristujayanti.com'), 'Use your KJU university email ending in @kristujayanti.com'),
+  mobileNumber: mobileNumberSchema,
   gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
   password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  confirmPassword: z.string().min(8).max(128),
+  termsAccepted: z.literal(true),
+}).refine((input) => input.password === input.confirmPassword, {
+  message: 'Passwords do not match.',
+  path: ['confirmPassword'],
 });
 
 export const createDepartmentSchema = z.object({

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDb, type DbPool } from './client.js';
+import { recalculateVolunteerEligibility } from '../services/eligibility.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -30,6 +31,16 @@ export async function runMigrations(db: DbPool, migrationsDir = getMigrationsDir
     const sql = await fs.readFile(path.join(migrationsDir, file), 'utf-8');
     await db.withTransaction(async (tx) => {
       await tx.query(sql);
+      if (file === '004_remove_default_icrc_setting.sql') {
+        const liveRecords = await tx.query<{ volunteer_id: string; batch_semester_id: string }>(
+          `SELECT volunteer_id, batch_semester_id
+           FROM eligibility_records
+           WHERE is_snapshot = FALSE`,
+        );
+        for (const record of liveRecords.rows) {
+          await recalculateVolunteerEligibility(tx, record.volunteer_id, record.batch_semester_id);
+        }
+      }
       await tx.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [file]);
     });
     newlyApplied.push(file);

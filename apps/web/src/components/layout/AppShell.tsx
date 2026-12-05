@@ -13,6 +13,7 @@ import {
   GraduationCap,
   Layers,
   LayoutDashboard,
+  KeyRound,
   LogOut,
   Menu,
   QrCode,
@@ -146,6 +147,12 @@ export function AppShell() {
       label: 'User Accounts',
       icon: <ShieldCheck className="w-4 h-4" />,
       show: hasPermission(PERMISSIONS.USERS_MANAGE),
+    },
+    {
+      to: '/password-resets',
+      label: 'Password Resets',
+      icon: <KeyRound className="w-4 h-4" />,
+      show: hasPermission(PERMISSIONS.USERS_RESET_PASSWORDS),
     },
     {
       to: '/settings',

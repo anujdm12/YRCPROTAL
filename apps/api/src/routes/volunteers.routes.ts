@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import * as XLSX from 'xlsx';
 import { z } from 'zod';
-import { PERMISSIONS, ROLES } from '@yrc/shared';
+import { mobileNumberSchema, PERMISSIONS, ROLES } from '@yrc/shared';
 import {
   assertDepartmentAccess,
   isSuperAdmin,
@@ -13,6 +13,7 @@ import { recalculateVolunteerEligibility } from '../services/eligibility.service
 import { recordAuditLog } from '../utils/audit.js';
 import { generateQrToken, hashPassword } from '../utils/crypto.js';
 import { AppError, asyncHandler } from '../utils/errors.js';
+import { lockRegistrationDetails, normalizeMobileNumber } from '../utils/registration-lock.js';
 
 export const volunteersRouter = Router();
 
@@ -68,7 +69,6 @@ volunteersRouter.get(
       params.push(status);
       where.push(`v.account_status = $${params.length}`);
     }
-
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
     const rows = await req.db.query(
       `SELECT v.id, v.user_id, v.full_name, v.registration_number, v.course,
@@ -93,6 +93,262 @@ volunteersRouter.get(
   }),
 );
 
+// Registration management is scoped to the reviewing administrator's departments.
+volunteersRouter.get(
+  '/registrations',
+  requireAnyPermission([PERMISSIONS.VOLUNTEERS_REVIEW_REGISTRATIONS]),
+  asyncHandler(async (req, res) => {
+    const user = req.authUser!;
+    if (!isSuperAdmin(user) && user.departmentIds.length === 0) {
+      return res.json({ success: true, data: [] });
+    }
+
+    const params: unknown[] = [];
+    const where: string[] = [];
+    if (!isSuperAdmin(user)) {
+      params.push(user.departmentIds);
+      where.push(`a.department_id = ANY($${params.length}::uuid[])`);
+    }
+    const status = String(req.query.status ?? '').trim();
+    if (['PENDING_APPROVAL', 'APPROVED', 'REJECTED'].includes(status)) {
+      params.push(status);
+      where.push(`a.status = $${params.length}`);
+    }
+    const search = String(req.query.search ?? '').trim();
+    if (search) {
+      params.push(`%${search}%`);
+      where.push(`(a.full_name ILIKE $${params.length} OR a.registration_number ILIKE $${params.length} OR a.email ILIKE $${params.length})`);
+    }
+    const departmentId = String(req.query.departmentId ?? '').trim();
+    if (departmentId && isSuperAdmin(user)) {
+      params.push(z.string().uuid().parse(departmentId));
+      where.push(`a.department_id = $${params.length}`);
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+    const pending = await req.db.query(
+      `SELECT a.id, a.full_name, a.date_of_birth, a.gender, a.registration_number,
+              a.department_id, a.course, a.batch_id, a.batch_semester_id, a.email,
+              a.mobile_number, a.terms_accepted_at, a.status, a.rejection_reason,
+              a.volunteer_id, a.reviewed_by, a.reviewed_at, a.submitted_at, a.updated_at,
+              d.name AS department_name, ab.name AS batch_name,
+              ab.batch_code, s.label AS semester_label,
+              COALESCE((
+                SELECT JSON_AGG(JSON_BUILD_OBJECT(
+                  'action', h.action, 'note', h.note, 'created_at', h.created_at,
+                  'actor_name', reviewer.full_name
+                ) ORDER BY h.created_at ASC)
+                FROM volunteer_application_history h
+                LEFT JOIN users reviewer ON reviewer.id = h.actor_user_id
+                WHERE h.application_id = a.id
+              ), '[]'::json) AS history
+       FROM volunteer_applications a
+       JOIN departments d ON d.id = a.department_id
+       JOIN academic_batches ab ON ab.id = a.batch_id
+       JOIN batch_semesters bs ON bs.id = a.batch_semester_id
+       JOIN semesters s ON s.id = bs.semester_id
+       ${whereSql}
+       ORDER BY a.submitted_at DESC`,
+      params,
+    );
+    res.json({ success: true, data: pending.rows });
+  }),
+);
+
+volunteersRouter.post(
+  '/registrations/:id/decision',
+  requireAnyPermission([PERMISSIONS.VOLUNTEERS_REVIEW_REGISTRATIONS]),
+  asyncHandler(async (req, res) => {
+    const applicationId = z.string().uuid().parse(req.params.id);
+    const input = z.object({
+      action: z.enum(['approve', 'reject', 'reconsider']),
+      reason: z.string().trim().max(500).optional(),
+      emailOwnershipVerified: z.boolean().optional(),
+    }).parse(req.body);
+    if (input.action === 'reject' && (!input.reason || input.reason.length < 3)) {
+      throw new AppError(400, 'REJECTION_REASON_REQUIRED', 'Enter a reason for rejection.');
+    }
+
+    await req.db.withTransaction(async (tx) => {
+      const applicationRes = await tx.query<{
+        id: string; status: string; department_id: string; full_name: string;
+        registration_number: string; course: string; batch_id: string; batch_semester_id: string;
+        email: string; mobile_number: string; gender: string | null; password_hash: string;
+      }>(
+        `SELECT * FROM volunteer_applications WHERE id = $1 FOR UPDATE`,
+        [applicationId],
+      );
+      const application = applicationRes.rows[0];
+      if (!application) throw new AppError(404, 'NOT_FOUND', 'Registration request not found.');
+      assertDepartmentAccess(req.authUser!, application.department_id);
+
+      if (input.action === 'reconsider') {
+        if (application.status !== 'REJECTED') {
+          throw new AppError(409, 'APPLICATION_NOT_REJECTED', 'Only rejected applications can be reconsidered.');
+        }
+        await lockRegistrationDetails(
+          tx,
+          application.registration_number,
+          application.email,
+          application.mobile_number,
+        );
+        const duplicate = await tx.query(
+          `SELECT 1 WHERE
+             EXISTS (
+               SELECT 1 FROM volunteer_applications a
+               WHERE a.id <> $1 AND a.status IN ('PENDING_APPROVAL', 'APPROVED')
+                 AND (
+                   UPPER(a.registration_number) = UPPER($2)
+                   OR LOWER(a.email) = LOWER($3)
+                   OR a.mobile_number = $4
+                 )
+             )
+             OR EXISTS (
+               SELECT 1 FROM volunteers v LEFT JOIN users u ON u.id = v.user_id
+               WHERE UPPER(v.registration_number) = UPPER($2)
+                  OR LOWER(v.email) = LOWER($3)
+                  OR regexp_replace(v.mobile_number, '[^0-9+]', '', 'g') = $4
+                  OR LOWER(u.email) = LOWER($3)
+             )
+           LIMIT 1`,
+          [
+            applicationId,
+            application.registration_number,
+            application.email,
+            application.mobile_number,
+          ],
+        );
+        if (duplicate.rows[0]) {
+          throw new AppError(
+            409,
+            'REGISTRATION_DETAILS_IN_USE',
+            'Another application or volunteer account already uses these registration details.',
+          );
+        }
+        await tx.query(
+          `UPDATE volunteer_applications SET status = 'PENDING_APPROVAL', rejection_reason = '',
+             reviewed_by = NULL, reviewed_at = NULL, updated_at = NOW() WHERE id = $1`,
+          [applicationId],
+        );
+        await tx.query(
+          `INSERT INTO volunteer_application_history (application_id, actor_user_id, action, note)
+           VALUES ($1, $2, 'RECONSIDERED', $3)`,
+          [applicationId, req.authUser!.id, input.reason ?? 'Application reopened for review'],
+        );
+        await recordAuditLog(tx, {
+          actorUserId: req.authUser!.id,
+          action: 'VOLUNTEER_APPLICATION_RECONSIDERED',
+          entityType: 'volunteer_application',
+          entityId: applicationId,
+          metadata: { departmentId: application.department_id },
+          req,
+        });
+        return;
+      }
+
+      if (application.status !== 'PENDING_APPROVAL') {
+        throw new AppError(409, 'APPLICATION_ALREADY_REVIEWED', 'Only pending applications awaiting review can be decided.');
+      }
+
+      if (input.action === 'reject') {
+        await tx.query(
+          `UPDATE volunteer_applications SET status = 'REJECTED', rejection_reason = $1,
+             reviewed_by = $2, reviewed_at = NOW(), updated_at = NOW() WHERE id = $3`,
+          [input.reason, req.authUser!.id, applicationId],
+        );
+      } else {
+        await lockRegistrationDetails(
+          tx,
+          application.registration_number,
+          application.email,
+          application.mobile_number,
+        );
+        const lockedBatch = await tx.query<{ id: string }>(
+          `SELECT id FROM academic_batches WHERE id = $1 FOR UPDATE`,
+          [application.batch_id],
+        );
+        if (!lockedBatch.rows[0]) {
+          throw new AppError(409, 'BATCH_SEMESTER_UNAVAILABLE', 'The selected academic batch is no longer available.');
+        }
+        const duplicate = await tx.query(
+          `SELECT 1 WHERE
+             EXISTS (
+               SELECT 1 FROM volunteers v
+               WHERE UPPER(v.registration_number) = UPPER($1) OR LOWER(v.email) = LOWER($2)
+                  OR regexp_replace(v.mobile_number, '[^0-9+]', '', 'g') = $3
+             )
+             OR EXISTS (SELECT 1 FROM users u WHERE LOWER(u.email) = LOWER($2))
+           LIMIT 1`,
+          [application.registration_number, application.email, application.mobile_number],
+        );
+        if (duplicate.rows[0]) {
+          throw new AppError(409, 'VOLUNTEER_ALREADY_EXISTS', 'A volunteer account already uses this registration number or contact detail.');
+        }
+
+        const role = await tx.query<{ id: string }>(`SELECT id FROM roles WHERE code = $1`, [ROLES.VOLUNTEER]);
+        const user = await tx.query<{ id: string }>(
+          `INSERT INTO users (email, password_hash, full_name, role_id, status)
+           VALUES ($1, $2, $3, $4, 'ACTIVE') RETURNING id`,
+          [application.email, application.password_hash, application.full_name, role.rows[0].id],
+        );
+        const semester = await tx.query<{ id: string; semester_id: string }>(
+          `SELECT bs.id, bs.semester_id
+           FROM batch_semesters bs
+           JOIN academic_batches ab ON ab.id = bs.batch_id
+           WHERE bs.batch_id = $1 AND bs.is_current = TRUE
+             AND ab.status IN ('ACTIVE', 'UPCOMING')
+           LIMIT 1
+           FOR UPDATE OF bs`,
+          [application.batch_id],
+        );
+        if (!semester.rows[0]) {
+          throw new AppError(409, 'BATCH_SEMESTER_UNAVAILABLE', 'The selected academic batch has no current semester available.');
+        }
+
+        const volunteer = await tx.query<{ id: string }>(
+          `INSERT INTO volunteers (
+             user_id, full_name, registration_number, department_id, course,
+             batch_id, current_semester_id, email, mobile_number, gender, qr_token, account_status
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'ACTIVE') RETURNING id`,
+          [
+            user.rows[0].id, application.full_name, application.registration_number,
+            application.department_id, application.course, application.batch_id,
+            semester.rows[0].semester_id, application.email, application.mobile_number,
+            application.gender, generateQrToken(application.registration_number),
+          ],
+        );
+        await tx.query(
+          `INSERT INTO academic_enrollments (volunteer_id, batch_id, semester_id, batch_semester_id, status)
+           VALUES ($1, $2, $3, $4, 'ENROLLED')`,
+          [volunteer.rows[0].id, application.batch_id, semester.rows[0].semester_id, semester.rows[0].id],
+        );
+        await recalculateVolunteerEligibility(tx, volunteer.rows[0].id, semester.rows[0].id);
+        await tx.query(
+          `UPDATE volunteer_applications SET status = 'APPROVED', volunteer_id = $1,
+             rejection_reason = '', reviewed_by = $2, reviewed_at = NOW(), updated_at = NOW() WHERE id = $3`,
+          [volunteer.rows[0].id, req.authUser!.id, applicationId],
+        );
+      }
+
+      await tx.query(
+        `INSERT INTO volunteer_application_history (application_id, actor_user_id, action, note)
+         VALUES ($1, $2, $3, $4)`,
+        [applicationId, req.authUser!.id, input.action === 'approve' ? 'APPROVED' : 'REJECTED', input.reason ?? ''],
+      );
+      await recordAuditLog(tx, {
+        actorUserId: req.authUser!.id,
+        action: `VOLUNTEER_APPLICATION_${input.action.toUpperCase()}`,
+        entityType: 'volunteer_application',
+        entityId: applicationId,
+        metadata: { departmentId: application.department_id },
+        req,
+      });
+    });
+    const actionMessage = { approve: 'Application approved and volunteer account activated.', reject: 'Application rejected.', reconsider: 'Application reopened for review.' }[input.action];
+    res.json({ success: true, message: actionMessage });
+  }),
+);
+
 // Individual volunteer registration by authorized admin/secretary
 volunteersRouter.post(
   '/',
@@ -107,7 +363,7 @@ volunteersRouter.post(
         batchId: z.string().uuid(),
         semesterId: z.string().uuid().optional(),
         email: z.string().trim().email(),
-        mobileNumber: z.string().trim().min(10).max(20),
+        mobileNumber: z.string().trim().min(1).max(60),
         gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
         password: z.string().min(8).max(128).default('KjuYrc@2026'),
       })
@@ -115,8 +371,31 @@ volunteersRouter.post(
 
     assertDepartmentAccess(req.authUser!, input.departmentId);
     const regNo = input.registrationNumber.toUpperCase();
+    const mobileNumber = normalizeMobileNumber(input.mobileNumber);
+    const email = input.email.toLowerCase();
 
     const volunteerId = await req.db.withTransaction(async (tx) => {
+      await lockRegistrationDetails(tx, regNo, email, mobileNumber);
+      const duplicate = await tx.query(
+        `SELECT 1 WHERE
+           EXISTS (
+             SELECT 1 FROM volunteers v
+             WHERE UPPER(v.registration_number) = $1 OR LOWER(v.email) = $2
+                OR regexp_replace(v.mobile_number, '[^0-9+]', '', 'g') = $3
+           )
+           OR EXISTS (SELECT 1 FROM users u WHERE LOWER(u.email) = $2)
+           OR EXISTS (
+             SELECT 1 FROM volunteer_applications a
+             WHERE a.status <> 'REJECTED'
+               AND (UPPER(a.registration_number) = $1 OR LOWER(a.email) = $2 OR a.mobile_number = $3)
+           )
+         LIMIT 1`,
+        [regNo, email, mobileNumber],
+      );
+      if (duplicate.rows[0]) {
+        throw new AppError(409, 'REGISTRATION_DETAILS_IN_USE', 'A volunteer account or application already uses these details.');
+      }
+
       const roleRes = await tx.query<{ id: string }>(`SELECT id FROM roles WHERE code = $1`, [
         ROLES.VOLUNTEER,
       ]);
@@ -157,8 +436,8 @@ volunteersRouter.post(
           input.course,
           input.batchId,
           bsRes.rows[0].semester_id,
-          input.email.toLowerCase(),
-          input.mobileNumber,
+          email,
+          mobileNumber,
           input.gender ?? null,
           qrToken,
         ],

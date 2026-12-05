@@ -32,6 +32,8 @@ export function ConvenorsPage() {
   const [selected, setSelected] = useState<ConvenorProfile | null>(null);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignment, setAssignment] = useState({ departmentId: '', userId: '', roleCode: ROLES.DEPARTMENT_LEADER });
+  const [accountMode, setAccountMode] = useState<'existing' | 'new'>('new');
+  const [newLeader, setNewLeader] = useState({ fullName: '', email: '', password: '' });
   const [saving, setSaving] = useState(false);
 
   const canRead = hasPermission(PERMISSIONS.DEPARTMENTS_VIEW_ALL)
@@ -104,16 +106,19 @@ export function ConvenorsPage() {
   const handleAssign = async (event: React.FormEvent) => {
     event.preventDefault();
     const volunteer = volunteers.find((v) => v.user_id === assignment.userId);
-    if (!volunteer || !assignment.departmentId) return;
+    if (!assignment.departmentId || (accountMode === 'existing' && !volunteer)) return;
     setSaving(true);
     setError(null);
     try {
       await api.post(`/departments/${assignment.departmentId}/assignments`, {
-        email: volunteer.email,
+        email: accountMode === 'existing' ? volunteer!.email : newLeader.email,
         roleCode: assignment.roleCode,
+        accountMode: accountMode === 'new' ? 'create' : 'existing',
+        ...(accountMode === 'new' ? { fullName: newLeader.fullName, password: newLeader.password } : {}),
       });
       setAssignOpen(false);
       setAssignment((current) => ({ ...current, userId: '' }));
+      setNewLeader({ fullName: '', email: '', password: '' });
       await loadDirectory();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to assign this existing volunteer.');
@@ -138,7 +143,7 @@ export function ConvenorsPage() {
       <PageHeader
         title="Student Convenors"
         subtitle="A live directory of student leadership assignments for the departments in your authorized scope."
-        actions={canManage && departments.length > 0 ? <button type="button" onClick={() => setAssignOpen(true)} className={btnPrimaryCls}><Plus className="w-4 h-4" /> Assign an existing volunteer</button> : undefined}
+        actions={canManage && departments.length > 0 ? <button type="button" onClick={() => setAssignOpen(true)} className={btnPrimaryCls}><Plus className="w-4 h-4" /> Add a leader account</button> : undefined}
       />
 
       <GlassCard mirror className="relative overflow-hidden p-0">
@@ -195,13 +200,21 @@ export function ConvenorsPage() {
         </div>}
       </Modal>
 
-      <Modal open={assignOpen} onClose={() => setAssignOpen(false)} title="Assign an existing volunteer">
+      <Modal open={assignOpen} onClose={() => setAssignOpen(false)} title="Add a department leader">
         <form onSubmit={handleAssign} className="space-y-4">
-          <p className="text-sm leading-relaxed text-zinc-400">This links an existing volunteer account to a leadership responsibility. No second account is created.</p>
+          <p className="text-sm leading-relaxed text-zinc-400">Create a leader account or assign an existing volunteer to a department leadership role.</p>
           <div><label className="mb-1.5 block text-xs font-medium text-zinc-300">Department</label><DepartmentPicker options={departments} value={assignment.departmentId} onChange={(departmentId) => setAssignment({ ...assignment, departmentId, userId: '' })} placeholder="Type a department" ariaLabel="Convenor assignment department" /></div>
-          <div><label className="mb-1.5 block text-xs font-medium text-zinc-300">Existing volunteer</label><select required value={assignment.userId} onChange={(e) => setAssignment({ ...assignment, userId: e.target.value })} className={inputCls}><option value="">Select a student</option>{candidates.map((v) => <option key={v.user_id} value={v.user_id}>{v.full_name} · {v.registration_number}</option>)}</select>{candidates.length === 0 && <p className="mt-1.5 text-xs text-zinc-500">No volunteers are available in this department scope.</p>}</div>
+          <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-black/20 p-1">
+            <button type="button" onClick={() => setAccountMode('new')} className={`rounded-lg px-3 py-2 text-xs font-medium ${accountMode === 'new' ? 'bg-[#C8102E]/25 text-white' : 'text-zinc-400 hover:text-white'}`}>Create leader account</button>
+            <button type="button" onClick={() => setAccountMode('existing')} className={`rounded-lg px-3 py-2 text-xs font-medium ${accountMode === 'existing' ? 'bg-[#C8102E]/25 text-white' : 'text-zinc-400 hover:text-white'}`}>Use existing volunteer</button>
+          </div>
+          {accountMode === 'existing' ? <div><label className="mb-1.5 block text-xs font-medium text-zinc-300">Existing volunteer</label><select required value={assignment.userId} onChange={(e) => setAssignment({ ...assignment, userId: e.target.value })} className={inputCls}><option value="">Select a student</option>{candidates.map((v) => <option key={v.user_id} value={v.user_id}>{v.full_name} · {v.registration_number}</option>)}</select>{candidates.length === 0 && <p className="mt-1.5 text-xs text-zinc-500">No volunteers are available in this department scope.</p>}</div> : <>
+            <input required minLength={2} maxLength={150} autoComplete="name" placeholder="Leader full name" value={newLeader.fullName} onChange={(e) => setNewLeader({ ...newLeader, fullName: e.target.value })} className={inputCls} />
+            <input required type="email" autoComplete="email" placeholder="Leader email address" value={newLeader.email} onChange={(e) => setNewLeader({ ...newLeader, email: e.target.value })} className={inputCls} />
+            <input required type="password" minLength={8} maxLength={128} autoComplete="new-password" placeholder="Temporary password (min 8 chars)" value={newLeader.password} onChange={(e) => setNewLeader({ ...newLeader, password: e.target.value })} className={inputCls} />
+          </>}
           <div><label className="mb-1.5 block text-xs font-medium text-zinc-300">Designation</label><select value={assignment.roleCode} onChange={(e) => setAssignment({ ...assignment, roleCode: e.target.value as typeof assignment.roleCode })} className={inputCls}><option value={ROLES.DEPARTMENT_LEADER}>Department Leader</option><option value={ROLES.JOINT_SECRETARY}>Department Joint Secretary</option></select><p className="mt-1.5 text-xs text-zinc-500">These are the student leadership designations supported by the current API.</p></div>
-          <button type="submit" disabled={saving || !assignment.userId} className={`${btnPrimaryCls} w-full`}>{saving ? 'Saving assignment…' : 'Assign responsibility'}</button>
+          <button type="submit" disabled={saving || !assignment.departmentId || (accountMode === 'existing' && !assignment.userId)} className={`${btnPrimaryCls} w-full`}>{saving ? 'Saving assignment…' : accountMode === 'new' ? 'Create leader account' : 'Assign responsibility'}</button>
         </form>
       </Modal>
     </div>

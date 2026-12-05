@@ -1,7 +1,10 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import serverless from 'serverless-http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import type { DbPool } from '../db/client.js';
+import { getMigrationsDir, runMigrations } from '../db/migrate.js';
 import { seedInstitution } from '../db/seed.js';
 import { createTestPglitePool } from './pglite-adapter.js';
 
@@ -115,6 +118,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(res.status).toBe(200);
     expect(res.body.data.institution).toBe('Kristu Jayanti University (KJU), Bengaluru');
     expect(res.body.data.system).toBe('YRC SYS 2.0');
+    expect(res.body.data.databaseSchema).toBe('006_admin_password_resets.sql');
   });
 
   it('2. Super Admin login & permanent institutional lock verification', async () => {
@@ -126,6 +130,10 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(loginRes.body.data.user.role).toBe('SUPER_ADMIN');
     superAdminToken = loginRes.body.data.accessToken;
 
+    const sessionRes = await client.get('/api/v1/auth/me', superAdminToken);
+    expect(sessionRes.status).toBe(200);
+    expect(sessionRes.body.data.user.email).toBe('yrc.admin@kristujayanti.com');
+
     const lockRes = await client.patch(
       '/api/v1/settings/institution_name',
       { value: 'Other University' },
@@ -135,10 +143,67 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(lockRes.body.error.code).toBe('INSTITUTION_LOCKED');
   });
 
+  it('2a. Department migration merges a pre-existing CSTD department into starter CS references', async () => {
+    const starter = await db.query<{ id: string }>(`SELECT id FROM departments WHERE code = 'CSTD'`);
+    const starterId = starter.rows[0].id;
+    await db.query(`UPDATE departments SET code = 'CS' WHERE id = $1`, [starterId]);
+    const custom = await db.query<{ id: string }>(
+      `INSERT INTO departments (code, name, status) VALUES ('CSTD', 'Custom Computational Studies', 'ACTIVE') RETURNING id`,
+    );
+    const user = await db.query<{ id: string }>(
+      `SELECT id FROM users WHERE email = 'yrc.admin@kristujayanti.com'`,
+    );
+    const role = await db.query<{ id: string }>(`SELECT id FROM roles WHERE code = 'DEPARTMENT_ADMIN'`);
+    await db.query(
+      `INSERT INTO department_assignments (user_id, department_id, role_id, is_active)
+       VALUES ($1, $2, $3, FALSE)`,
+      [user.rows[0].id, custom.rows[0].id, role.rows[0].id],
+    );
+    const starterHum = await db.query<{ id: string }>(`SELECT id FROM departments WHERE code = 'SSL'`);
+    const starterHumId = starterHum.rows[0].id;
+    await db.query(`UPDATE departments SET code = 'HUM' WHERE id = $1`, [starterHumId]);
+    const customSsl = await db.query<{ id: string }>(
+      `INSERT INTO departments (code, name, status) VALUES ('SSL', 'Custom Social Sciences', 'ACTIVE') RETURNING id`,
+    );
+    await db.query(
+      `INSERT INTO department_assignments (user_id, department_id, role_id, is_active)
+       VALUES ($1, $2, $3, TRUE)`,
+      [user.rows[0].id, customSsl.rows[0].id, role.rows[0].id],
+    );
+
+    const migration = await readFile(
+      path.join(getMigrationsDir(), '003_seed_university_departments.sql'),
+      'utf8',
+    );
+    await db.query(migration);
+
+    const merged = await db.query<{ department_id: string; is_active: boolean }>(
+      `SELECT department_id, is_active FROM department_assignments WHERE user_id = $1 AND role_id = $2`,
+      [user.rows[0].id, role.rows[0].id],
+    );
+    const canonical = await db.query<{ id: string; name: string }>(
+      `SELECT id, name FROM departments WHERE code = 'CSTD'`,
+    );
+    expect(merged.rows.map((row) => row.department_id)).toContain(starterId);
+    expect(canonical.rows[0]).toMatchObject({
+      id: starterId,
+      name: 'Department of Computational Studies',
+    });
+    const canonicalSsl = await db.query<{ id: string; name: string }>(
+      `SELECT id, name FROM departments WHERE code = 'SSL'`,
+    );
+    expect(merged.rows.map((row) => row.department_id)).toContain(starterHumId);
+    expect(canonicalSsl.rows[0]).toMatchObject({
+      id: starterHumId,
+      name: 'Department of Social Sciences and Languages',
+    });
+    expect(merged.rows.find((row) => row.department_id === starterHumId)?.is_active).toBe(true);
+  });
+
   it('3. Department setup & Department Admin assignment with RBAC boundaries', async () => {
     const deptRes = await client.get('/api/v1/departments', superAdminToken);
     expect(deptRes.status).toBe(200);
-    const cs = deptRes.body.data.find((d: { code: string }) => d.code === 'CS');
+    const cs = deptRes.body.data.find((d: { code: string }) => d.code === 'CSTD');
     const comm = deptRes.body.data.find((d: { code: string }) => d.code === 'COMM');
     expect(cs).toBeDefined();
     expect(comm).toBeDefined();
@@ -199,8 +264,25 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     sem1Id = semDefs.find((s: { semester_number: number }) => s.semester_number === 1).id;
     sem3Id = semDefs.find((s: { semester_number: number }) => s.semester_number === 3).id;
 
+    const invalidMobile = await client.post('/api/v1/auth/register', {
+      fullName: 'Mobile Validation',
+      dateOfBirth: '2005-01-01',
+      registrationNumber: '26BCAA999',
+      departmentId: csDeptId,
+      course: 'BCA',
+      batchId: batch2026Id,
+      email: 'mobile.validation@kristujayanti.com',
+      mobileNumber: '123456',
+      password: 'Volunteer@123',
+      confirmPassword: 'Volunteer@123',
+      termsAccepted: true,
+    });
+    expect(invalidMobile.status).toBe(400);
+    expect(invalidMobile.body.error.code).toBe('INVALID_MOBILE_NUMBER');
+
     const reg2026 = await client.post('/api/v1/auth/register', {
       fullName: 'Ananya Rao',
+      dateOfBirth: '2005-01-01',
       registrationNumber: '26BCAA101',
       departmentId: csDeptId,
       course: 'BCA',
@@ -209,10 +291,80 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       mobileNumber: '9876543210',
       gender: 'FEMALE',
       password: 'Volunteer@123',
+      confirmPassword: 'Volunteer@123',
+      termsAccepted: true,
     });
     expect(reg2026.status).toBe(201);
-    vol2026Token = reg2026.body.data.accessToken;
-    vol2026Id = reg2026.body.data.user.volunteerId;
+    const application2026Id = reg2026.body.data.applicationId;
+    const pendingApplications = await client.get('/api/v1/volunteers/registrations?status=PENDING_APPROVAL', superAdminToken);
+    expect(pendingApplications.body.data.find((application: { id: string }) => application.id === application2026Id)?.email)
+      .toBe('ananya.26bcaa101@kristujayanti.com');
+    const approval2026 = await client.post(
+      `/api/v1/volunteers/registrations/${application2026Id}/decision`,
+      { action: 'approve', emailOwnershipVerified: true },
+      superAdminToken,
+    );
+    expect(approval2026.status).toBe(200);
+    const login2026 = await client.post('/api/v1/auth/login', {
+      email: 'ananya.26bcaa101@kristujayanti.com',
+      password: 'Volunteer@123',
+    });
+    vol2026Token = login2026.body.data.accessToken;
+    vol2026Id = login2026.body.data.user.volunteerId;
+
+    const liveEligibility = await db.query<{
+      id: string;
+      volunteer_id: string;
+      batch_semester_id: string;
+    }>(
+      `SELECT id, volunteer_id, batch_semester_id
+       FROM eligibility_records
+       WHERE volunteer_id = $1 AND is_snapshot = FALSE`,
+      [vol2026Id],
+    );
+    const live = liveEligibility.rows[0];
+    await db.query(
+      `INSERT INTO eligibility_records (
+         volunteer_id, batch_semester_id, requirement_id, status,
+         activities_completed, activities_required, certificate_completed,
+         certificate_required, breakdown_json, is_snapshot, snapshot_reason
+       )
+       SELECT volunteer_id, batch_semester_id, requirement_id, 'ELIGIBLE',
+              activities_completed, activities_required, TRUE, FALSE,
+              breakdown_json, TRUE, 'Migration test'
+       FROM eligibility_records WHERE id = $1`,
+      [live.id],
+    );
+    await db.query(
+      `UPDATE eligibility_records
+       SET status = 'ELIGIBLE', certificate_completed = TRUE, certificate_required = FALSE
+       WHERE id = $1`,
+      [live.id],
+    );
+    await db.query(`DELETE FROM schema_migrations WHERE filename = '004_remove_default_icrc_setting.sql'`);
+    await runMigrations(db);
+    const refreshedEligibility = await db.query<{
+      is_snapshot: boolean;
+      status: string;
+      certificate_completed: boolean;
+      certificate_required: boolean;
+    }>(
+      `SELECT is_snapshot, status, certificate_completed, certificate_required
+       FROM eligibility_records WHERE volunteer_id = $1`,
+      [vol2026Id],
+    );
+    const refreshedLive = refreshedEligibility.rows.find((record) => !record.is_snapshot)!;
+    const preservedSnapshot = refreshedEligibility.rows.find((record) => record.is_snapshot)!;
+    expect(refreshedLive).toMatchObject({
+      status: 'NOT_ELIGIBLE',
+      certificate_completed: false,
+      certificate_required: true,
+    });
+    expect(preservedSnapshot).toMatchObject({
+      status: 'ELIGIBLE',
+      certificate_completed: true,
+      certificate_required: false,
+    });
 
     const meRes = await client.get('/api/v1/auth/me', vol2026Token);
     vol2026Qr = meRes.body.data.volunteerProfile.qr_token;
@@ -220,17 +372,30 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
 
     const reg2027 = await client.post('/api/v1/auth/register', {
       fullName: 'Rohan Nair',
+      dateOfBirth: '2005-02-02',
       registrationNumber: '27BCOM205',
       departmentId: commDeptId,
       course: 'B.Com',
       batchId: batch2027Id,
       email: 'rohan.27bcom205@kristujayanti.com',
-      mobileNumber: '9876500000',
+      mobileNumber: '+91 (98765) 00000',
       gender: 'MALE',
       password: 'Volunteer@123',
+      confirmPassword: 'Volunteer@123',
+      termsAccepted: true,
     });
     expect(reg2027.status).toBe(201);
-    vol2027Id = reg2027.body.data.user.volunteerId;
+    const approval2027 = await client.post(
+      `/api/v1/volunteers/registrations/${reg2027.body.data.applicationId}/decision`,
+      { action: 'approve' },
+      superAdminToken,
+    );
+    expect(approval2027.status).toBe(200);
+    const login2027 = await client.post('/api/v1/auth/login', {
+      email: 'rohan.27bcom205@kristujayanti.com',
+      password: 'Volunteer@123',
+    });
+    vol2027Id = login2027.body.data.user.volunteerId;
 
     const vol2027Detail = await client.get(`/api/v1/volunteers/${vol2027Id}`, commAdminToken);
     expect(vol2027Detail.status).toBe(200);
@@ -248,6 +413,40 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(csCsv.status).toBe(200);
     expect(csCsv.text).toContain('26BCAA101');
     expect(csCsv.text).not.toContain('27BCOM205');
+  });
+
+  it('4a. Reconsideration conflicts when another active application reused the details', async () => {
+    const applicationDetails = {
+      fullName: 'Reconsideration Conflict',
+      dateOfBirth: '2005-04-04',
+      registrationNumber: '27BTEST999',
+      departmentId: csDeptId,
+      course: 'BCA',
+      batchId: batch2027Id,
+      email: 'reconsideration.conflict@kristujayanti.com',
+      mobileNumber: '+91 (90000) 11111',
+      password: 'Volunteer@123',
+      confirmPassword: 'Volunteer@123',
+      termsAccepted: true,
+    };
+    const rejected = await client.post('/api/v1/auth/register', applicationDetails);
+    expect(rejected.status).toBe(201);
+    const rejection = await client.post(
+      `/api/v1/volunteers/registrations/${rejected.body.data.applicationId}/decision`,
+      { action: 'reject', reason: 'Incomplete details' },
+      superAdminToken,
+    );
+    expect(rejection.status).toBe(200);
+
+    const replacement = await client.post('/api/v1/auth/register', applicationDetails);
+    expect(replacement.status).toBe(201);
+    const reconsider = await client.post(
+      `/api/v1/volunteers/registrations/${rejected.body.data.applicationId}/decision`,
+      { action: 'reconsider' },
+      superAdminToken,
+    );
+    expect(reconsider.status).toBe(409);
+    expect(reconsider.body.error.code).toBe('REGISTRATION_DETAILS_IN_USE');
   });
 
   it('5. Same event maps to 3rd semester for 2026 Batch and 1st semester for 2027 Batch', async () => {
@@ -297,6 +496,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       csAdminToken,
     );
     expect(scan2026.status).toBe(201);
+    expect(scan2026.body.data.volunteer.id).toBe(vol2026Id);
 
     const scan2027 = await client.post(
       '/api/v1/attendance/scan-qr',
@@ -304,6 +504,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       commAdminToken,
     );
     expect(scan2027.status).toBe(201);
+    expect(scan2027.body.data.volunteer.id).toBe(vol2027Id);
 
     const att2026 = await client.get('/api/v1/attendance', vol2026Token);
     expect(att2026.body.data[0].semester_label).toBe('3rd Semester');
@@ -327,6 +528,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       csAdminToken,
     );
     expect(scan2.status).toBe(201);
+    expect(scan2.body.data.volunteer.id).toBe(vol2026Id);
     attendanceIdToRevoke = scan2.body.data.attendanceId;
 
     const volAttempt = await client.patch(
@@ -412,6 +614,65 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(histRes.body.data.participation.length).toBe(2);
     expect(histRes.body.data.certificates.length).toBe(1);
     expect(histRes.body.data.enrollments.length).toBe(2);
+  });
+
+  it('8a. Approval enrolls a pending application in the batch current semester', async () => {
+    const semesterDefinitions = (await client.get('/api/v1/batches', superAdminToken)).body.data.semesterDefinitions;
+    const semester2Id = semesterDefinitions.find((semester: { semester_number: number }) => semester.semester_number === 2).id;
+    const application = await client.post('/api/v1/auth/register', {
+      fullName: 'Advanced Semester Approval',
+      dateOfBirth: '2005-05-05',
+      registrationNumber: '27BTEST998',
+      departmentId: csDeptId,
+      course: 'BCA',
+      batchId: batch2027Id,
+      email: 'advanced.semester@kristujayanti.com',
+      mobileNumber: '9000011112',
+      password: 'Volunteer@123',
+      confirmPassword: 'Volunteer@123',
+      termsAccepted: true,
+    });
+    expect(application.status).toBe(201);
+    const originalApplication = await db.query<{ batch_semester_id: string }>(
+      `SELECT batch_semester_id FROM volunteer_applications WHERE id = $1`,
+      [application.body.data.applicationId],
+    );
+
+    const advanced = await client.post(
+      `/api/v1/batches/${batch2027Id}/advance-semester`,
+      { targetSemesterId: semester2Id },
+      superAdminToken,
+    );
+    expect(advanced.status).toBe(200);
+    const currentSemester = await db.query<{ id: string; semester_id: string }>(
+      `SELECT id, semester_id FROM batch_semesters WHERE batch_id = $1 AND is_current = TRUE`,
+      [batch2027Id],
+    );
+    expect(currentSemester.rows[0].id).not.toBe(originalApplication.rows[0].batch_semester_id);
+
+    const approval = await client.post(
+      `/api/v1/volunteers/registrations/${application.body.data.applicationId}/decision`,
+      { action: 'approve' },
+      superAdminToken,
+    );
+    expect(approval.status).toBe(200);
+    const approvedEnrollment = await db.query<{
+      current_semester_id: string;
+      batch_semester_id: string;
+      eligibility_batch_semester_id: string;
+    }>(
+      `SELECT v.current_semester_id, ae.batch_semester_id,
+              er.batch_semester_id AS eligibility_batch_semester_id
+       FROM volunteers v
+       JOIN academic_enrollments ae ON ae.volunteer_id = v.id AND ae.status = 'ENROLLED'
+       JOIN eligibility_records er ON er.volunteer_id = v.id AND er.is_snapshot = FALSE
+       WHERE v.registration_number = '27BTEST998'`,
+    );
+    expect(approvedEnrollment.rows[0]).toMatchObject({
+      current_semester_id: currentSemester.rows[0].semester_id,
+      batch_semester_id: currentSemester.rows[0].id,
+      eligibility_batch_semester_id: currentSemester.rows[0].id,
+    });
   });
 
   it('9. Logout immediately invalidates active JWT session via token_version', async () => {

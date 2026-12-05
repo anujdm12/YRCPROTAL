@@ -1,8 +1,10 @@
-import React, { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { AppShell } from './components/layout/AppShell';
+import { InitialLoadingScreen } from './components/ui/InitialLoadingScreen';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { subscribeToApiLoading } from './lib/api';
 
 class PageErrorBoundary extends React.Component<
   React.PropsWithChildren,
@@ -44,10 +46,12 @@ const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default:
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const QrScannerPage = lazy(() => import('./pages/QrScannerPage').then((m) => ({ default: m.QrScannerPage })));
 const RegisterPage = lazy(() => import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })));
+const RegistrationStatusPage = lazy(() => import('./pages/RegistrationStatusPage').then((m) => ({ default: m.RegistrationStatusPage })));
 const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
 const SemestersPage = lazy(() => import('./pages/SemestersPage').then((m) => ({ default: m.SemestersPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
+const PasswordResetsPage = lazy(() => import('./pages/PasswordResetsPage').then((m) => ({ default: m.PasswordResetsPage })));
 const VolunteersPage = lazy(() => import('./pages/VolunteersPage').then((m) => ({ default: m.VolunteersPage })));
 
 function ProtectedRoute({
@@ -64,11 +68,7 @@ function ProtectedRoute({
   const { user, loading, hasPermission } = useAuth();
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-[#08090D] flex items-center justify-center text-sm text-zinc-400">
-        Initializing YRC SYS 2.0...
-      </div>
-    );
+    return null;
   }
 
   if (!user) return <Navigate to="/login" replace />;
@@ -99,10 +99,12 @@ export function App() {
     <AuthProvider>
       <BrowserRouter>
         <PageErrorBoundary>
+        <InitialLoadingGate />
         <Suspense fallback={<div role="status" className="min-h-[60vh] flex items-center justify-center"><div className="glass-panel rounded-full px-5 py-3 text-xs text-zinc-300"><span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-rose-400" />Loading YRC SYS 2.0…</div></div>}>
         <Routes>
           <Route path="/login" element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>} />
           <Route path="/register" element={<PublicOnlyRoute><RegisterPage /></PublicOnlyRoute>} />
+          <Route path="/register/track" element={<PublicOnlyRoute><RegistrationStatusPage /></PublicOnlyRoute>} />
           <Route path="/forgot-password" element={<PublicOnlyRoute><ForgotPasswordPage /></PublicOnlyRoute>} />
 
           <Route
@@ -178,6 +180,14 @@ export function App() {
               }
             />
             <Route
+              path="password-resets"
+              element={
+                <ProtectedRoute requiredPermission={PERMISSIONS.USERS_RESET_PASSWORDS}>
+                  <PasswordResetsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="settings"
               element={
                 <ProtectedRoute requiredPermission={[PERMISSIONS.SETTINGS_MANAGE, PERMISSIONS.AUDIT_LOGS_VIEW]}>
@@ -194,6 +204,27 @@ export function App() {
         </PageErrorBoundary>
       </BrowserRouter>
     </AuthProvider>
+  );
+}
+
+function InitialLoadingGate() {
+  const { loading } = useAuth();
+  const location = useLocation();
+  const [apiLoading, setApiLoading] = useState(false);
+  const [navigationLoading, setNavigationLoading] = useState(false);
+
+  useEffect(() => subscribeToApiLoading(setApiLoading), []);
+  useLayoutEffect(() => {
+    setNavigationLoading(true);
+    const frame = window.requestAnimationFrame(() => setNavigationLoading(false));
+    return () => window.cancelAnimationFrame(frame);
+  }, [location.key]);
+
+  return (
+    <InitialLoadingScreen
+      loading={loading || apiLoading || navigationLoading}
+      mode={loading ? 'intro' : 'transition'}
+    />
   );
 }
 

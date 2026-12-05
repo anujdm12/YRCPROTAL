@@ -21,6 +21,7 @@ INSERT INTO permissions (code, module, description) VALUES
   ('volunteers:view_all', 'volunteers', 'View volunteers across all departments'),
   ('volunteers:view_dept', 'volunteers', 'View volunteers within assigned department'),
   ('volunteers:create_edit_dept', 'volunteers', 'Register, edit, import, and toggle volunteers in scope'),
+  ('volunteers:review_registrations', 'volunteers', 'Review and approve volunteer self-registration requests in scope'),
   ('volunteers:self_profile_edit', 'volunteers', 'Update permitted personal profile details'),
   ('batches:manage', 'batches', 'Create and manage academic batches and semester progression'),
   ('batches:assign_volunteers', 'batches', 'Assign volunteers to academic batches'),
@@ -57,6 +58,7 @@ SELECT r.id, p.id FROM roles r JOIN permissions p ON p.code IN (
   'departments:manage_assigned',
   'volunteers:view_dept',
   'volunteers:create_edit_dept',
+  'volunteers:review_registrations',
   'volunteers:self_profile_edit',
   'batches:assign_volunteers',
   'events:create_department',
@@ -78,6 +80,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM roles r JOIN permissions p ON p.code IN (
   'volunteers:view_dept',
+  'volunteers:review_registrations',
   'volunteers:self_profile_edit',
   'events:coordinate',
   'attendance:scan_qr',
@@ -94,6 +97,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM roles r JOIN permissions p ON p.code IN (
   'volunteers:view_dept',
+  'volunteers:review_registrations',
   'volunteers:create_edit_dept',
   'volunteers:self_profile_edit',
   'events:coordinate',
@@ -152,7 +156,6 @@ INSERT INTO system_settings (key, value_json, description) VALUES
   ('institution_name', '"Kristu Jayanti University (KJU), Bengaluru"'::jsonb, 'Permanent university name for YRC SYS 2.0'),
   ('institution_short_name', '"KJU Bengaluru"'::jsonb, 'Short institutional label'),
   ('default_min_activities', '2'::jsonb, 'Default minimum approved YRC activities required per semester'),
-  ('default_require_icrc_certificate', 'true'::jsonb, 'Whether ICRC certificate verification is required by default'),
   ('allow_volunteer_self_registration', 'true'::jsonb, 'Controls whether public volunteer self-registration is enabled'),
   ('qr_attendance_window_hours_before', '2'::jsonb, 'Hours before event start when QR scanning opens'),
   ('qr_attendance_window_hours_after', '12'::jsonb, 'Hours after event start when QR scanning closes')

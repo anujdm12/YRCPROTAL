@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BarChart3, Download, FileSpreadsheet, FileText } from 'lucide-react';
-import { api, apiRequest } from '../lib/api';
+import { api, apiRequest, withGlobalLoading } from '../lib/api';
 import { GlassCard, PageHeader, btnPrimaryCls, btnSecondaryCls, inputCls } from '../components/ui/GlassUI';
 
 const REPORT_LIST = [
@@ -63,7 +63,7 @@ export function ReportsPage() {
       const timeoutId = window.setTimeout(() => controller.abort(), 5000);
       let logoBlob: Blob;
       try {
-        const response = await fetch('/branding/kju-wordmark-blue.png', { signal: controller.signal });
+        const response = await withGlobalLoading(() => fetch('/branding/kju-wordmark-blue.png', { signal: controller.signal }));
         logoBlob = await response.blob();
       } finally {
         window.clearTimeout(timeoutId);

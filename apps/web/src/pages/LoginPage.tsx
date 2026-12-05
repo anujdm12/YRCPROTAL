@@ -22,7 +22,7 @@ export function LoginPage() {
       await login(email, password);
       navigate('/dashboard');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to sign in. Verify your credentials.');
+      setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Unable to sign in. Verify your credentials.');
     } finally {
       setSubmitting(false);
     }

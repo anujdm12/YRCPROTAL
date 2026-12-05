@@ -176,6 +176,12 @@ batchesRouter.post(
     const { targetSemesterId } = z.object({ targetSemesterId: z.string().uuid() }).parse(req.body);
 
     const outcome = await req.db.withTransaction(async (tx) => {
+      const batch = await tx.query<{ id: string }>(
+        `SELECT id FROM academic_batches WHERE id = $1 FOR UPDATE`,
+        [batchId],
+      );
+      if (!batch.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Academic batch not found.');
+
       const currentBs = await tx.query<{ id: string; semester_id: string }>(
         `SELECT id, semester_id FROM batch_semesters WHERE batch_id = $1 AND is_current = TRUE LIMIT 1`,
         [batchId],

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ShieldAlert, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -16,13 +16,16 @@ interface RegOptions {
 
 export function RegisterPage() {
   const { register } = useAuth();
-  const navigate = useNavigate();
+  const formId = useId();
   const [options, setOptions] = useState<RegOptions | null>(null);
+  const [optionsLoading, setOptionsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
 
   const [form, setForm] = useState({
     fullName: '',
+    dateOfBirth: '',
     registrationNumber: '',
     departmentId: '',
     course: '',
@@ -31,21 +34,31 @@ export function RegisterPage() {
     mobileNumber: '',
     gender: 'PREFER_NOT_TO_SAY',
     password: '',
+    confirmPassword: '',
+    termsAccepted: false,
   });
 
-  useEffect(() => {
-    api
-      .get<RegOptions>('/auth/registration-options')
-      .then((data) => {
-        setOptions(data);
-        setForm((f) => ({
-          ...f,
-          departmentId: data.departments[0]?.id ?? '',
-          batchId: data.batches[0]?.id ?? '',
-        }));
-      })
-      .catch(() => setError('Unable to load KJU departments and academic batches.'));
-  }, []);
+  const loadRegistrationOptions = async () => {
+    setOptionsLoading(true);
+    setError(null);
+    try {
+      const data = await api.get<RegOptions>('/auth/registration-options');
+      setOptions(data);
+      setForm((f) => ({
+        ...f,
+        departmentId: data.departments[0]?.id ?? '',
+        batchId: data.batches[0]?.id ?? '',
+      }));
+    } catch (err) {
+      setError(err instanceof ApiError
+        ? err.message
+        : 'The YRC service cannot be reached. Check that the API is running and reachable, then retry.');
+    } finally {
+      setOptionsLoading(false);
+    }
+  };
+
+  useEffect(() => { void loadRegistrationOptions(); }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,7 +66,7 @@ export function RegisterPage() {
     setSubmitting(true);
     try {
       await register(form);
-      navigate('/dashboard');
+      setSubmitted(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Registration failed.');
     } finally {
@@ -81,9 +94,20 @@ export function RegisterPage() {
           </div>
         </div>
 
-        {options && !options.allowSelfRegistration ? (
+        {!options ? (
+          <div role="status" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-100">
+            <p>{optionsLoading ? 'Loading KJU departments and academic batches…' : error}</p>
+            {!optionsLoading && <button type="button" onClick={() => void loadRegistrationOptions()} className={`${btnPrimaryCls} mt-4`}>Retry</button>}
+          </div>
+        ) : !options.allowSelfRegistration ? (
           <div className="rounded-xl bg-amber-500/15 border border-amber-500/30 p-4 text-sm text-amber-200">
             Volunteer self-registration is currently closed by the YRC Coordinator. Please contact your Department Administrator.
+          </div>
+        ) : submitted ? (
+          <div role="status" className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-5 text-sm text-emerald-100">
+            <h2 className="font-semibold text-white">Registration submitted for approval</h2>
+            <p className="mt-2 text-emerald-100/80">A department administrator will review your application. Use your university registration number and email to track its status.</p>
+            <Link to="/register/track" className="mt-4 inline-flex font-semibold text-amber-300 hover:underline">Track your application</Link>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -102,6 +126,18 @@ export function RegisterPage() {
                   value={form.fullName}
                   onChange={(e) => setForm({ ...form, fullName: e.target.value })}
                   placeholder="As per KJU University ID"
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label htmlFor={`${formId}-dob`} className="block text-xs font-medium text-zinc-300 mb-1">Date of Birth *</label>
+                <input
+                  id={`${formId}-dob`}
+                  required
+                  type="date"
+                  max={new Date().toISOString().slice(0, 10)}
+                  value={form.dateOfBirth}
+                  onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
                   className={inputCls}
                 />
               </div>
@@ -125,9 +161,8 @@ export function RegisterPage() {
                   onChange={(departmentId) => setForm({ ...form, departmentId })}
                   placeholder="Type a department or code"
                   ariaLabel="Department"
-                  includeUniversityDirectory
                 />
-                <p className="mt-1.5 text-[10px] text-zinc-500">Open the list or type to search all university departments. Entries marked “Not configured in YRC” are not selectable yet.</p>
+                <p className="mt-1.5 text-[10px] text-zinc-500">Choose your active university department.</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Course / Programme *</label>
@@ -177,6 +212,7 @@ export function RegisterPage() {
                   placeholder="student@kristujayanti.com"
                   className={inputCls}
                 />
+                <p className="mt-1 text-[10px] text-zinc-500">Use your KJU email ending in @kristujayanti.com. It is used to track your application.</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Mobile Number *</label>
@@ -203,21 +239,42 @@ export function RegisterPage() {
                 placeholder="Create a strong password"
                 className={inputCls}
               />
+              <label htmlFor={`${formId}-confirm-password`} className="mt-3 block text-xs font-medium text-zinc-300 mb-1">Confirm password *</label>
+              <input
+                id={`${formId}-confirm-password`}
+                type="password"
+                required
+                minLength={8}
+                value={form.confirmPassword}
+                onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
+                placeholder="Confirm password"
+                className={`${inputCls} mt-3`}
+              />
             </div>
+
+            <label className="flex items-start gap-2 text-xs text-zinc-300">
+              <input
+                type="checkbox"
+                required
+                checked={form.termsAccepted}
+                onChange={(e) => setForm({ ...form, termsAccepted: e.target.checked })}
+                className="mt-0.5 accent-rose-500"
+              />
+              <span>I confirm my information is accurate and agree to have my volunteer application reviewed by the YRC team.</span>
+            </label>
 
             <button type="submit" disabled={submitting} className={`${btnPrimaryCls} w-full`}>
               <UserPlus className="w-4 h-4" />
-              {submitting ? 'Creating Volunteer Pass...' : 'Complete YRC Volunteer Registration'}
+              {submitting ? 'Submitting Registration...' : 'Submit Registration for Approval'}
             </button>
           </form>
         )}
 
-        <div className="mt-6 pt-5 border-t border-white/10 text-center text-xs text-zinc-400">
-          Already registered?{' '}
-          <Link to="/login" className="font-semibold text-[#FB7185] hover:underline">
-            Return to Sign In
-          </Link>
-        </div>
+        {!submitted && <div className="mt-6 pt-5 border-t border-white/10 text-center text-xs text-zinc-400">
+          <Link to="/register/track" className="font-semibold text-amber-300 hover:underline">Track an existing application</Link>
+          {' · '}
+          <Link to="/login" className="font-semibold text-[#FB7185] hover:underline">Already a volunteer? Sign in</Link>
+        </div>}
       </motion.div>
     </div>
   );

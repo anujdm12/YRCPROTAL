@@ -12,7 +12,6 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
 import { ROLES } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
@@ -118,16 +117,14 @@ export function DashboardPage() {
             </div>
           </GlassCard>
 
-          {/* Digital QR Pass */}
+          {/* University ID QR attendance guidance */}
           <GlassCard className="flex flex-col items-center justify-center text-center">
             <p className="text-[11px] font-semibold uppercase tracking-widest text-zinc-400 mb-3">
-              YRC Event Attendance QR
+              Event Attendance
             </p>
-            <div className="p-3 rounded-2xl bg-white">
-              <QRCodeSVG value={p?.qr_token ?? p?.registration_number ?? ''} size={120} />
-            </div>
-            <p className="mt-3 font-mono text-xs text-zinc-300">{p?.registration_number}</p>
-            <p className="text-[11px] text-zinc-500 mt-0.5">Present at KJU YRC event check-in</p>
+            <QrCode className="w-8 h-8 text-amber-300 mb-2" />
+            <p className="text-sm font-medium text-white">Use the QR code on your university ID</p>
+            <p className="text-[11px] text-zinc-400 mt-1">It contains your registration number for YRC event check-in.</p>
           </GlassCard>
         </div>
 

@@ -8,7 +8,8 @@ async function bootstrap() {
   try {
     await runMigrations(db);
   } catch (err) {
-    console.warn('Database auto-migration skipped or failed at startup:', (err as Error).message);
+    await db.close();
+    throw new Error('Database migrations failed; API startup aborted to prevent an unusable login service.', { cause: err });
   }
 
   const app = createApp(db);
@@ -28,4 +29,7 @@ async function bootstrap() {
   process.on('SIGTERM', shutdown);
 }
 
-bootstrap();
+bootstrap().catch((err) => {
+  console.error('[YRC SYS 2.0] API startup failed:', err);
+  process.exitCode = 1;
+});

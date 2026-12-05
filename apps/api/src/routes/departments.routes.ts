@@ -157,6 +157,18 @@ departmentsRouter.get(
       [deptId],
     );
 
+    const volunteersRes = await req.db.query(
+      `SELECT v.id, v.full_name, v.registration_number, v.course, v.email,
+              v.mobile_number, v.gender, v.account_status, v.registered_at,
+              ab.batch_code, ab.name AS batch_name, s.label AS semester_label
+       FROM volunteers v
+       LEFT JOIN academic_batches ab ON ab.id = v.batch_id
+       LEFT JOIN semesters s ON s.id = v.current_semester_id
+       WHERE v.department_id = $1
+       ORDER BY v.full_name ASC`,
+      [deptId],
+    );
+
     const eventsRes = await req.db.query(
       `SELECT DISTINCT e.id, e.title, e.event_date, e.location, e.status, ec.name AS category_name,
               COUNT(ar.id) FILTER (WHERE ar.status IN ('PRESENT', 'EXCUSED'))::int AS dept_attendance_count
@@ -177,6 +189,7 @@ departmentsRouter.get(
       data: {
         department: deptRes.rows[0],
         assignments: assignmentsRes.rows,
+        volunteers: volunteersRes.rows,
         activityHistory: eventsRes.rows,
       },
     });
@@ -197,6 +210,7 @@ departmentsRouter.post(
         fullName: z.string().trim().min(2).max(150).optional(),
         password: z.string().min(8).max(128).optional(),
         roleCode: z.enum(['DEPARTMENT_ADMIN', 'DEPARTMENT_LEADER', 'JOINT_SECRETARY']),
+        accountMode: z.enum(['create', 'existing']).default('existing'),
       })
       .parse(req.body);
 
@@ -217,6 +231,12 @@ departmentsRouter.post(
       );
       let userId = userRes.rows[0]?.id;
 
+      if (input.accountMode === 'create' && userId) {
+        throw new AppError(409, 'EMAIL_ALREADY_EXISTS', 'An account already uses this email. Choose the existing volunteer option.');
+      }
+      if (input.accountMode === 'existing' && !userId) {
+        throw new AppError(404, 'ACCOUNT_NOT_FOUND', 'No account uses this email. Choose create leader account to add a new account.');
+      }
       if (!userId) {
         if (!input.fullName || !input.password) {
           throw new AppError(

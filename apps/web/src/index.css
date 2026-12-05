@@ -60,6 +60,25 @@
   background: radial-gradient(ellipse at center, transparent 20%, rgba(4,5,8,.35) 100%);
 }
 
+.yrc-intro-grid {
+  background-image: linear-gradient(rgba(255,255,255,.018) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.018) 1px, transparent 1px);
+  background-size: 72px 72px;
+  mask-image: radial-gradient(ellipse at center, black 8%, transparent 76%);
+}
+.yrc-intro-particle { opacity: .12; box-shadow: 0 0 12px rgba(255,255,255,.36); animation: yrc-particle-drift 5.5s ease-in-out infinite; }
+.yrc-intro-logo { isolation: isolate; background: linear-gradient(145deg, rgba(255,255,255,.07), rgba(255,255,255,.015)); border: 1px solid rgba(255,255,255,.12); box-shadow: 0 24px 90px -48px rgba(200,16,46,.6), inset 0 1px 0 rgba(255,255,255,.09); }
+.yrc-intro-sweep { position: absolute; z-index: 20; inset: -20% -55%; overflow: hidden; transform: rotate(-18deg); pointer-events: none; }
+.yrc-intro-sweep::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 22%; background: linear-gradient(90deg, transparent, rgba(255,255,255,.2), rgba(245,158,11,.2), transparent); filter: blur(8px); animation: yrc-light-sweep 2.8s cubic-bezier(.2,.7,.2,1) .5s both; }
+.yrc-intro-progress-track { height: 2px; box-shadow: 0 0 16px rgba(200,16,46,.16); }
+.yrc-intro-progress { display: block; width: 38%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #c8102e, #e11d48 60%, #f59e0b); box-shadow: 0 0 16px rgba(200,16,46,.6); animation: yrc-progress-flow 1.8s cubic-bezier(.55,.05,.45,.95) infinite; }
+.yrc-intro-progress-static { width: 100%; animation: none; }
+@keyframes yrc-particle-drift { 0%, 100% { transform: translate3d(0,0,0); opacity: .08; } 50% { transform: translate3d(0,-13px,0); opacity: .27; } }
+@keyframes yrc-light-sweep { 0% { transform: translateX(-10%); opacity: 0; } 20% { opacity: 1; } 65% { opacity: .72; } 100% { transform: translateX(520%); opacity: 0; } }
+@keyframes yrc-progress-flow { 0% { transform: translateX(-110%); } 100% { transform: translateX(370%); } }
+@media (prefers-reduced-motion: reduce) {
+  .yrc-intro-particle, .yrc-intro-sweep::after, .yrc-intro-progress { animation: none !important; }
+}
+
 .glass-panel {
   position: relative;
   background: linear-gradient(145deg, rgba(22,24,32,.88), rgba(13,14,20,.77) 58%, rgba(19,13,18,.78));

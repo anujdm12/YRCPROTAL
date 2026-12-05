@@ -160,6 +160,7 @@ describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligib
 
     const reg = await client.post('/api/v1/auth/register', {
       fullName: 'Meera Krishnan',
+      dateOfBirth: '2005-03-03',
       registrationNumber: '27BLSC010',
       departmentId: lsDeptId,
       course: 'B.Sc Biotechnology',
@@ -167,8 +168,21 @@ describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligib
       email: 'meera.27blsc010@kristujayanti.com',
       mobileNumber: '9988776655',
       password: 'Password@123',
+      confirmPassword: 'Password@123',
+      termsAccepted: true,
     });
-    const volToken = reg.body.data.accessToken;
+    expect(reg.status).toBe(201);
+    const approval = await client.post(
+      `/api/v1/volunteers/registrations/${reg.body.data.applicationId}/decision`,
+      { action: 'approve' },
+      superAdminToken,
+    );
+    expect(approval.status).toBe(200);
+    const login = await client.post('/api/v1/auth/login', {
+      email: 'meera.27blsc010@kristujayanti.com',
+      password: 'Password@123',
+    });
+    const volToken = login.body.data.accessToken;
 
     // Initially NOT_ELIGIBLE (requires 2 activities + ICRC)
     const before = await client.get('/api/v1/eligibility/my-status', volToken);
@@ -215,17 +229,20 @@ describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligib
     expect(updated.is_read).toBe(true);
   });
 
-  it('6. Password recovery token flow resets password and invalidates old tokens', async () => {
+  it('6. Admin password reset works and self-service reset endpoints stay unavailable', async () => {
     const forgot = await client.post('/api/v1/auth/forgot-password', {
       email: 'meera.27blsc010@kristujayanti.com',
     });
-    expect(forgot.status).toBe(200);
-    expect(forgot.body.data.devResetToken).toBeDefined();
+    expect(forgot.status).toBe(404);
 
-    const reset = await client.post('/api/v1/auth/reset-password', {
-      token: forgot.body.data.devResetToken,
-      newPassword: 'NewSecurePassword@2026',
-    });
+    const volunteer = await db.query<{ id: string }>(
+      `SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
+      ['meera.27blsc010@kristujayanti.com'],
+    );
+    expect(volunteer.rows[0]).toBeDefined();
+    const reset = await client.post(`/api/v1/password-resets/${volunteer.rows[0].id}`, {
+      password: 'NewSecurePassword@2026',
+    }, superAdminToken);
     expect(reset.status).toBe(200);
 
     const oldLogin = await client.post('/api/v1/auth/login', {

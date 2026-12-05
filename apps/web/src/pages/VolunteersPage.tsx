@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { FileSpreadsheet, Plus, QrCode, Search, UserCheck, UserX } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FileSpreadsheet, Plus, Search, UserCheck, UserX } from 'lucide-react';
 import { PERMISSIONS } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, api } from '../lib/api';
@@ -18,6 +17,15 @@ import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 export function VolunteersPage() {
   const { hasPermission } = useAuth();
   const [volunteers, setVolunteers] = useState<any[]>([]);
+  const [pendingRegistrations, setPendingRegistrations] = useState<any[]>([]);
+  const pendingRegistrationsRequestRef = useRef(0);
+  const [showPendingRegistrations, setShowPendingRegistrations] = useState(false);
+  const [processingRegistrationId, setProcessingRegistrationId] = useState<string | null>(null);
+  const processingRegistrationRef = useRef<string | null>(null);
+  const [registrationFilter, setRegistrationFilter] = useState('PENDING_APPROVAL');
+  const [registrationSearch, setRegistrationSearch] = useState('');
+  const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
+  const [verifiedApplicationEmails, setVerifiedApplicationEmails] = useState<Record<string, boolean>>({});
   const [departments, setDepartments] = useState<any[]>([]);
   const [batches, setBatches] = useState<any[]>([]);
   const [semesters, setSemesters] = useState<any[]>([]);
@@ -41,13 +49,28 @@ export function VolunteersPage() {
     password: 'KjuYrc@2026',
   });
 
+  const canReviewRegistrations = hasPermission(PERMISSIONS.VOLUNTEERS_REVIEW_REGISTRATIONS);
+
   const loadVolunteers = useCallback(() => {
     const q = new URLSearchParams();
     Object.entries(filters).forEach(([k, v]) => {
       if (v) q.set(k, v);
     });
-    api.get<any[]>(`/volunteers?${q.toString()}`).then(setVolunteers);
+    return api.get<any[]>(`/volunteers?${q.toString()}`).then(setVolunteers);
   }, [filters]);
+
+  const loadPendingRegistrations = useCallback(async () => {
+    const requestId = ++pendingRegistrationsRequestRef.current;
+    if (!canReviewRegistrations) return;
+    try {
+      const data = await api.get<any[]>('/volunteers/registrations');
+      if (pendingRegistrationsRequestRef.current === requestId) setPendingRegistrations(data);
+    } catch (err) {
+      if (pendingRegistrationsRequestRef.current === requestId) {
+        setError(err instanceof ApiError ? err.message : 'Unable to load pending registrations.');
+      }
+    }
+  }, [canReviewRegistrations]);
 
   useEffect(() => {
     Promise.all([
@@ -69,6 +92,41 @@ export function VolunteersPage() {
   useEffect(() => {
     loadVolunteers();
   }, [loadVolunteers]);
+
+  useEffect(() => {
+    void loadPendingRegistrations();
+  }, [loadPendingRegistrations]);
+
+  useEffect(() => () => {
+    pendingRegistrationsRequestRef.current += 1;
+  }, []);
+
+  const reviewRegistration = async (registration: any, action: 'approve' | 'reject' | 'reconsider') => {
+    if (processingRegistrationRef.current !== null) return;
+    const reason = rejectionReasons[registration.id]?.trim() ?? '';
+    if (action === 'reject' && reason.length < 3) {
+      setError('Enter a rejection reason before rejecting the application.');
+      return;
+    }
+    if (action === 'reject' && !window.confirm(`Reject ${registration.full_name}'s volunteer application?`)) return;
+    processingRegistrationRef.current = registration.id;
+    setProcessingRegistrationId(registration.id);
+    setError(null);
+    try {
+      await api.post(`/volunteers/registrations/${registration.id}/decision`, { action, ...(action === 'reject' ? { reason } : {}), ...(action === 'approve' ? { emailOwnershipVerified: verifiedApplicationEmails[registration.id] === true } : {}) });
+      setPendingRegistrations((current) => current.filter((item) => item.id !== registration.id));
+      try {
+        await Promise.all([loadPendingRegistrations(), loadVolunteers()]);
+      } catch {
+        setError('Decision saved, but the lists could not refresh. Use Retry to reload them.');
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : `Unable to ${action} this registration.`);
+    } finally {
+      processingRegistrationRef.current = null;
+      setProcessingRegistrationId(null);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,6 +168,18 @@ export function VolunteersPage() {
   };
 
   const canEdit = hasPermission(PERMISSIONS.VOLUNTEERS_CREATE_EDIT_DEPT);
+  const profileCurrentEnrollment = profileData?.enrollments.find(
+    (enrollment: any) => enrollment.batch_semester_id === profileData.volunteer.batch_semester_id,
+  );
+  const profileLastAttendedEvent = profileData?.participation.find(
+    (event: any) => event.attendance_status === 'PRESENT',
+  );
+  const visibleRegistrations = pendingRegistrations.filter(
+    (registration) => (!registrationFilter || registration.status === registrationFilter) &&
+      (!registrationSearch || [registration.full_name, registration.registration_number, registration.email]
+        .some((value) => String(value ?? '').toLowerCase().includes(registrationSearch.toLowerCase()))),
+  );
+  const pendingRegistrationCount = pendingRegistrations.filter((registration) => registration.status === 'PENDING_APPROVAL').length;
 
   return (
     <div className="space-y-6">
@@ -117,14 +187,25 @@ export function VolunteersPage() {
         title="Volunteer Directory"
         subtitle="Manage KJU YRC student volunteers, batch assignments, and participation profiles"
         actions={
-          canEdit && (
+          (canEdit || canReviewRegistrations) && (
             <>
+              {canReviewRegistrations && (
+                <button
+                  type="button"
+                  onClick={() => setShowPendingRegistrations((visible) => !visible)}
+                  className={btnSecondaryCls}
+                >
+                  Registration Applications ({pendingRegistrationCount})
+                </button>
+              )}
+              {canEdit && <>
               <button type="button" onClick={() => setImportOpen(true)} className={btnSecondaryCls}>
                 <FileSpreadsheet className="w-4 h-4" /> Bulk Import CSV/XLSX
               </button>
               <button type="button" onClick={() => setAddOpen(true)} className={btnPrimaryCls}>
                 <Plus className="w-4 h-4" /> Add Volunteer
               </button>
+              </>}
             </>
           )
         }
@@ -134,6 +215,137 @@ export function VolunteersPage() {
         <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 p-3 text-xs text-rose-200">
           {error}
         </div>
+      )}
+
+      {showPendingRegistrations && canReviewRegistrations && (
+        <GlassCard>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="font-display font-bold text-white">Volunteer Registration Management</h2>
+              <p className="mt-1 text-xs text-zinc-400">Review applications. Accounts are created and activated only after approval.</p>
+            </div>
+            <span className="text-xs text-amber-300">{pendingRegistrationCount} awaiting review</span>
+          </div>
+          <div className="mb-4 flex flex-wrap gap-2">
+            {[
+              ['PENDING_APPROVAL', 'Pending approval'],
+              ['APPROVED', 'Approved'],
+              ['REJECTED', 'Rejected'],
+              ['', 'All applications'],
+            ].map(([status, label]) => (
+              <button
+                key={status || 'all'}
+                type="button"
+                onClick={() => setRegistrationFilter(status)}
+                className={`${registrationFilter === status ? btnPrimaryCls : btnSecondaryCls} py-1.5 px-3 text-xs`}
+              >
+                {label}{status === 'PENDING_APPROVAL' ? ` (${pendingRegistrationCount})` : ''}
+              </button>
+            ))}
+          </div>
+          <div className="relative mb-4">
+            <Search className="absolute left-3.5 top-3 h-4 w-4 text-zinc-500" />
+            <input
+              value={registrationSearch}
+              onChange={(event) => setRegistrationSearch(event.target.value)}
+              placeholder="Search applicant, registration number, or email"
+              className={`${inputCls} pl-10`}
+            />
+          </div>
+          {visibleRegistrations.length === 0 ? (
+            <p className="rounded-xl border border-white/10 p-5 text-center text-sm text-zinc-500">No applications match this status.</p>
+          ) : (
+            <div className="space-y-3">
+              {visibleRegistrations.map((registration) => (
+                <div key={registration.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                  <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-x-6 gap-y-2 text-xs">
+                      <div>
+                        <p className="font-semibold text-white">{registration.full_name}</p>
+                        <p className="mt-0.5 font-mono text-amber-300">{registration.registration_number}</p>
+                        <p className="mt-0.5 text-zinc-500">DOB {new Date(registration.date_of_birth).toLocaleDateString()} · {registration.gender?.replaceAll('_', ' ') ?? 'Not provided'}</p>
+                      </div>
+                      <div>
+                        <p className="text-zinc-200">{registration.department_name}</p>
+                        <p className="mt-0.5 text-zinc-500">{registration.course}</p>
+                      </div>
+                      <div>
+                        <p className="text-zinc-200">{registration.email}</p>
+                        <p className="mt-0.5 text-zinc-500">{registration.mobile_number}</p>
+                      </div>
+                      <div>
+                        <p className="text-zinc-200">{registration.batch_name} · {registration.semester_label}</p>
+                        <p className="mt-0.5 text-zinc-500">Submitted {new Date(registration.submitted_at).toLocaleString()}</p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-col gap-2 sm:min-w-64">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-zinc-400">Status</span>
+                        <StatusBadge status={registration.status === 'PENDING_APPROVAL' ? 'PENDING' : registration.status} />
+                      </div>
+                      {registration.status === 'PENDING_APPROVAL' ? (
+                        <>
+                          <input
+                            value={rejectionReasons[registration.id] ?? ''}
+                            onChange={(event) => setRejectionReasons({ ...rejectionReasons, [registration.id]: event.target.value })}
+                            placeholder="Reason required if rejecting"
+                            maxLength={500}
+                            className={`${inputCls} text-xs`}
+                          />
+                          <label className="flex items-start gap-2 text-[11px] text-zinc-300"><input type="checkbox" checked={verifiedApplicationEmails[registration.id] ?? false} onChange={(event) => setVerifiedApplicationEmails({ ...verifiedApplicationEmails, [registration.id]: event.target.checked })} className="mt-0.5 accent-rose-500" /><span>I verified this applicant controls the university email address above.</span></label>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={processingRegistrationId !== null || verifiedApplicationEmails[registration.id] !== true}
+                              onClick={() => void reviewRegistration(registration, 'approve')}
+                              className={`${btnPrimaryCls} flex-1 py-2 text-xs`}
+                            >
+                              {processingRegistrationId === registration.id ? 'Saving…' : 'Approve'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={processingRegistrationId !== null || (rejectionReasons[registration.id] ?? '').trim().length < 3}
+                              onClick={() => void reviewRegistration(registration, 'reject')}
+                              className={`${btnSecondaryCls} flex-1 py-2 text-xs`}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </>
+                      ) : registration.status === 'REJECTED' ? (
+                        <>
+                          <p className="text-rose-200">Reason: {registration.rejection_reason}</p>
+                          <button
+                            type="button"
+                            disabled={processingRegistrationId !== null}
+                            onClick={() => void reviewRegistration(registration, 'reconsider')}
+                            className={`${btnSecondaryCls} py-2 text-xs`}
+                          >
+                            Reopen for review
+                          </button>
+                        </>
+                      ) : null}
+                      {registration.history?.length > 0 && (
+                        <details className="text-zinc-400">
+                          <summary className="cursor-pointer">Application history</summary>
+                          <div className="mt-2 space-y-1">
+                            {registration.history.map((entry: any, index: number) => (
+                              <p key={`${entry.action}-${index}`} className="text-[10px]">
+                                {new Date(entry.created_at).toLocaleString()} · {entry.action.replaceAll('_', ' ')}
+                                {entry.actor_name ? ` · ${entry.actor_name}` : ''}
+                                {entry.note ? <><br />{entry.note}</> : null}
+                              </p>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </GlassCard>
       )}
 
       {/* Search & Filters */}
@@ -201,7 +413,13 @@ export function VolunteersPage() {
                       {v.registration_number}
                     </td>
                     <td className="px-4 py-3">
-                      <p className="font-medium text-white text-sm">{v.full_name}</p>
+                      <button
+                        type="button"
+                        onClick={() => openProfile(v.id)}
+                        className="text-left font-medium text-white text-sm hover:text-amber-300"
+                      >
+                        {v.full_name}
+                      </button>
                       <p className="text-zinc-400">{v.email}</p>
                     </td>
                     <td className="px-4 py-3">
@@ -296,13 +514,10 @@ export function VolunteersPage() {
       </Modal>
 
       {/* Volunteer Profile Modal */}
-      <Modal open={Boolean(profileData)} onClose={() => setProfileData(null)} title="Volunteer Institutional Profile" maxWidth="max-w-2xl">
+      <Modal open={Boolean(profileData)} onClose={() => setProfileData(null)} title="Volunteer Institutional Profile" maxWidth="max-w-4xl">
         {profileData && (
           <div className="space-y-5">
             <div className="flex flex-col sm:flex-row items-center gap-5 p-4 rounded-2xl bg-white/[0.04] border border-white/10">
-              <div className="p-2.5 rounded-xl bg-white shrink-0">
-                <QRCodeSVG value={profileData.volunteer.qr_token} size={96} />
-              </div>
               <div className="flex-1 text-xs space-y-1">
                 <div className="flex items-center gap-2">
                   <h3 className="text-lg font-bold font-display text-white">{profileData.volunteer.full_name}</h3>
@@ -311,7 +526,28 @@ export function VolunteersPage() {
                 <p className="font-mono text-amber-300">{profileData.volunteer.registration_number}</p>
                 <p className="text-zinc-300">{profileData.volunteer.department_name} • {profileData.volunteer.course}</p>
                 <p className="text-zinc-400">{profileData.volunteer.batch_name} • {profileData.volunteer.semester_label}</p>
-                <p className="text-zinc-400 flex items-center gap-1"><QrCode className="w-3 h-3" /> {profileData.volunteer.qr_token}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-white/10 p-3 text-xs">
+                <p className="text-zinc-500">Contact details</p>
+                <p className="mt-1 text-zinc-200">{profileData.volunteer.email}</p>
+                <p className="mt-0.5 text-zinc-200">{profileData.volunteer.mobile_number}</p>
+                {profileData.volunteer.gender && <p className="mt-0.5 text-zinc-400">{profileData.volunteer.gender.replaceAll('_', ' ')}</p>}
+              </div>
+              <div className="rounded-xl border border-white/10 p-3 text-xs">
+                <p className="text-zinc-500">Current eligibility</p>
+                <div className="mt-1 flex items-center gap-2">
+                  <StatusBadge status={profileCurrentEnrollment?.eligibility_status ?? 'NOT_ELIGIBLE'} />
+                  {profileCurrentEnrollment && <span className="text-zinc-400">{profileCurrentEnrollment.activities_completed}/{profileCurrentEnrollment.activities_required} activities</span>}
+                </div>
+              </div>
+              <div className="sm:col-span-2 rounded-xl border border-white/10 p-3 text-xs">
+                <p className="text-zinc-500">Last attended event</p>
+                {profileLastAttendedEvent ? (
+                  <p className="mt-1 text-zinc-200">{profileLastAttendedEvent.event_title} · {new Date(profileLastAttendedEvent.event_date).toLocaleDateString()} · {profileLastAttendedEvent.category_name}</p>
+                ) : <p className="mt-1 text-zinc-400">No attended events recorded.</p>}
               </div>
             </div>
 

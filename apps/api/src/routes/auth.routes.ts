@@ -1,19 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
-  ROLES,
   loginSchema,
   selfRegisterVolunteerSchema,
 } from '@yrc/shared';
 import { env } from '../config/env.js';
 import { loadAuthenticatedUser, requireAuth } from '../middleware/auth.js';
-import { recalculateVolunteerEligibility } from '../services/eligibility.service.js';
 import { recordAuditLog } from '../utils/audit.js';
+import { lockRegistrationDetails, normalizeMobileNumber } from '../utils/registration-lock.js';
 import {
-  generateQrToken,
-  generateResetToken,
   hashPassword,
-  hashToken,
   signAccessToken,
   signRefreshToken,
   verifyPassword,
@@ -46,7 +42,8 @@ authRouter.get(
     const [depts, batches] = await Promise.all([
       req.db.query(`SELECT id, code, name FROM departments WHERE status = 'ACTIVE' ORDER BY name ASC`),
       req.db.query(
-        `SELECT ab.id, ab.batch_code, ab.name, s.id AS current_semester_id, s.label AS current_semester_label
+        `SELECT ab.id, ab.batch_code, ab.name, bs.id AS current_batch_semester_id,
+                s.id AS current_semester_id, s.label AS current_semester_label
          FROM academic_batches ab
          LEFT JOIN batch_semesters bs ON bs.batch_id = ab.id AND bs.is_current = TRUE
          LEFT JOIN semesters s ON s.id = bs.semester_id
@@ -127,16 +124,29 @@ authRouter.post(
       throw new AppError(403, 'REGISTRATION_DISABLED', 'Volunteer self-registration is currently closed.');
     }
 
-    const input = selfRegisterVolunteerSchema.parse(req.body);
+    const registration = selfRegisterVolunteerSchema.safeParse(req.body);
+    if (!registration.success) {
+      if (registration.error.issues.some((issue) => issue.path[0] === 'mobileNumber')) {
+        throw new AppError(400, 'INVALID_MOBILE_NUMBER', 'Enter a valid mobile number.');
+      }
+      throw registration.error;
+    }
+    const input = registration.data;
     const regNo = input.registrationNumber.toUpperCase();
+    const email = input.email.toLowerCase();
+    const mobileNumber = normalizeMobileNumber(input.mobileNumber);
+    const parsedDateOfBirth = new Date(`${input.dateOfBirth}T00:00:00.000Z`);
+    if (
+      Number.isNaN(parsedDateOfBirth.getTime()) ||
+      input.dateOfBirth.startsWith('0000-') ||
+      parsedDateOfBirth.toISOString().slice(0, 10) !== input.dateOfBirth ||
+      input.dateOfBirth > new Date().toISOString().slice(0, 10)
+    ) {
+      throw new AppError(400, 'INVALID_DATE_OF_BIRTH', 'Enter a valid date of birth.');
+    }
 
-    const result = await req.db.withTransaction(async (tx) => {
-      const roleRes = await tx.query<{ id: string }>(
-        `SELECT id FROM roles WHERE code = $1 LIMIT 1`,
-        [ROLES.VOLUNTEER],
-      );
-      if (!roleRes.rows[0]) throw new AppError(500, 'CONFIG_ERROR', 'Volunteer role not configured.');
-
+    const applicationId = await req.db.withTransaction(async (tx) => {
+      await lockRegistrationDetails(tx, regNo, email, mobileNumber);
       const deptCheck = await tx.query<{ id: string }>(
         `SELECT id FROM departments WHERE id = $1 AND status = 'ACTIVE'`,
         [input.departmentId],
@@ -155,68 +165,97 @@ authRouter.post(
         throw new AppError(400, 'INVALID_BATCH', 'Selected academic batch does not have an active semester.');
       }
 
-      const passwordHash = await hashPassword(input.password);
-      const userRes = await tx.query<{ id: string; token_version: number }>(
-        `INSERT INTO users (email, password_hash, full_name, role_id, status)
-         VALUES ($1, $2, $3, $4, 'ACTIVE')
-         RETURNING id, token_version`,
-        [input.email.toLowerCase(), passwordHash, input.fullName, roleRes.rows[0].id],
+      const existing = await tx.query(
+        `SELECT 1 WHERE
+           EXISTS (
+             SELECT 1 FROM volunteers v
+             WHERE UPPER(v.registration_number) = $1 OR LOWER(v.email) = $2
+                OR regexp_replace(v.mobile_number, '[^0-9+]', '', 'g') = $3
+           )
+           OR EXISTS (SELECT 1 FROM users u WHERE LOWER(u.email) = $2)
+           OR EXISTS (
+             SELECT 1 FROM volunteer_applications a
+             WHERE a.status <> 'REJECTED'
+               AND (UPPER(a.registration_number) = $1 OR LOWER(a.email) = $2 OR a.mobile_number = $3)
+           )
+         LIMIT 1`,
+        [regNo, email, mobileNumber],
       );
-      const userId = userRes.rows[0].id;
-      const qrToken = generateQrToken(regNo);
+      if (existing.rows[0]) {
+        throw new AppError(409, 'REGISTRATION_DETAILS_IN_USE', 'An application or volunteer account already uses this registration number or contact detail.');
+      }
 
-      const volRes = await tx.query<{ id: string }>(
-        `INSERT INTO volunteers (
-           user_id, full_name, registration_number, department_id, course,
-           batch_id, current_semester_id, email, mobile_number, gender, qr_token, account_status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'ACTIVE')
+      const passwordHash = await hashPassword(input.password);
+      const applicationRes = await tx.query<{ id: string }>(
+        `INSERT INTO volunteer_applications (
+           full_name, date_of_birth, gender, registration_number, department_id,
+           course, batch_id, batch_semester_id, email, mobile_number, password_hash,
+           terms_accepted_at, status
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), 'PENDING_APPROVAL')
          RETURNING id`,
         [
-          userId,
           input.fullName,
+          input.dateOfBirth,
+          input.gender ?? null,
           regNo,
           input.departmentId,
           input.course,
           input.batchId,
-          bsRes.rows[0].semester_id,
-          input.email.toLowerCase(),
-          input.mobileNumber,
-          input.gender ?? null,
-          qrToken,
+          bsRes.rows[0].id,
+          email,
+          mobileNumber,
+          passwordHash,
         ],
       );
-      const volunteerId = volRes.rows[0].id;
-
+      const id = applicationRes.rows[0].id;
       await tx.query(
-        `INSERT INTO academic_enrollments (volunteer_id, batch_id, semester_id, batch_semester_id, status)
-         VALUES ($1, $2, $3, $4, 'ENROLLED')`,
-        [volunteerId, input.batchId, bsRes.rows[0].semester_id, bsRes.rows[0].id],
+        `INSERT INTO volunteer_application_history (application_id, action, note)
+         VALUES ($1, 'SUBMITTED', 'Application received'), ($1, 'PENDING_APPROVAL', 'Application submitted for YRC review')`,
+        [id],
       );
 
-      await recalculateVolunteerEligibility(tx, volunteerId, bsRes.rows[0].id);
-
       await recordAuditLog(tx, {
-        actorUserId: userId,
-        action: 'VOLUNTEER_SELF_REGISTERED',
-        entityType: 'volunteer',
-        entityId: volunteerId,
+        action: 'VOLUNTEER_APPLICATION_SUBMITTED',
+        entityType: 'volunteer_application',
+        entityId: id,
         metadata: { registrationNumber: regNo, departmentId: input.departmentId, batchId: input.batchId },
         req,
       });
-
-      return { userId, tokenVersion: userRes.rows[0].token_version };
+      return id;
     });
 
-    const user = await loadAuthenticatedUser(req.db, result.userId);
-    const accessToken = signAccessToken(result.userId, result.tokenVersion);
-    const refreshToken = signRefreshToken(result.userId, result.tokenVersion);
-    setAuthCookies(res, accessToken, refreshToken);
-
-    const { tokenVersion: _tv, ...safeUser } = user!;
     res.status(201).json({
       success: true,
-      data: { accessToken, user: safeUser },
+      data: {
+        applicationId,
+        status: 'PENDING_APPROVAL',
+        message: 'Application submitted. It is now awaiting YRC approval.',
+      },
     });
+  }),
+);
+
+authRouter.post(
+  '/registration-status',
+  asyncHandler(async (req, res) => {
+    const input = z.object({
+      registrationNumber: z.string().trim().min(4).max(50),
+      email: z.string().trim().email(),
+    }).parse(req.body);
+    const application = await req.db.query<{ status: string; submitted_at: string; department_name: string }>(
+      `SELECT a.status, a.submitted_at, d.name AS department_name
+       FROM volunteer_applications a
+       JOIN departments d ON d.id = a.department_id
+       WHERE UPPER(a.registration_number) = UPPER($1) AND LOWER(a.email) = LOWER($2)
+       ORDER BY CASE WHEN a.status = 'REJECTED' THEN 1 ELSE 0 END,
+                a.submitted_at DESC
+       LIMIT 1`,
+      [input.registrationNumber, input.email],
+    );
+    if (!application.rows[0]) {
+      throw new AppError(404, 'APPLICATION_NOT_FOUND', 'No application matches those details.');
+    }
+    res.json({ success: true, data: application.rows[0] });
   }),
 );
 
@@ -300,96 +339,6 @@ authRouter.post(
       req,
     });
     res.json({ success: true, message: 'Logged out and active tokens invalidated.' });
-  }),
-);
-
-authRouter.post(
-  '/forgot-password',
-  asyncHandler(async (req, res) => {
-    const { email } = z.object({ email: z.string().email() }).parse(req.body);
-    const userRes = await req.db.query<{ id: string }>(
-      `SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND status = 'ACTIVE' LIMIT 1`,
-      [email],
-    );
-
-    let devResetToken: string | undefined;
-    if (userRes.rows[0]) {
-      const { raw, hash } = generateResetToken();
-      await req.db.query(
-        `UPDATE users
-         SET password_reset_token_hash = $1,
-             password_reset_expires_at = NOW() + INTERVAL '30 minutes'
-         WHERE id = $2`,
-        [hash, userRes.rows[0].id],
-      );
-      await recordAuditLog(req.db, {
-        actorUserId: userRes.rows[0].id,
-        action: 'AUTH_PASSWORD_RESET_REQUESTED',
-        entityType: 'user',
-        entityId: userRes.rows[0].id,
-        req,
-      });
-      if (!env.isProd) {
-        devResetToken = raw;
-      }
-    }
-
-    // Always return identical success message to prevent user enumeration
-    res.json({
-      success: true,
-      message: 'If an active KJU YRC account exists for this email, password recovery instructions have been issued.',
-      data: {
-        ...(devResetToken ? { devResetToken } : {}),
-      },
-    });
-  }),
-);
-
-authRouter.post(
-  '/reset-password',
-  asyncHandler(async (req, res) => {
-    const { token, newPassword } = z
-      .object({
-        token: z.string().min(16),
-        newPassword: z.string().min(8).max(128),
-      })
-      .parse(req.body);
-
-    const tokenHash = hashToken(token);
-    const userRes = await req.db.query<{ id: string }>(
-      `SELECT id FROM users
-       WHERE password_reset_token_hash = $1
-         AND password_reset_expires_at > NOW()
-         AND status = 'ACTIVE'
-       LIMIT 1`,
-      [tokenHash],
-    );
-
-    if (!userRes.rows[0]) {
-      throw new AppError(400, 'INVALID_RESET_TOKEN', 'Password reset token is invalid or has expired.');
-    }
-
-    const passwordHash = await hashPassword(newPassword);
-    await req.db.query(
-      `UPDATE users
-       SET password_hash = $1,
-           password_reset_token_hash = NULL,
-           password_reset_expires_at = NULL,
-           token_version = token_version + 1,
-           updated_at = NOW()
-       WHERE id = $2`,
-      [passwordHash, userRes.rows[0].id],
-    );
-
-    await recordAuditLog(req.db, {
-      actorUserId: userRes.rows[0].id,
-      action: 'AUTH_PASSWORD_RESET_COMPLETED',
-      entityType: 'user',
-      entityId: userRes.rows[0].id,
-      req,
-    });
-
-    res.json({ success: true, message: 'Password reset successfully. Please sign in with your new password.' });
   }),
 );
 
