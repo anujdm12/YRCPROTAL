@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import type { DbPool } from '../db/client.js';
 import { seedInstitution } from '../db/seed.js';
+import { loadAuthenticatedUser } from '../middleware/auth.js';
 import { verifyMagicBytes } from '../middleware/upload.js';
 import { hashPassword, verifyPassword } from '../utils/crypto.js';
 import { lockRegistrationDetails } from '../utils/registration-lock.js';
@@ -75,6 +76,37 @@ describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligib
     const hash = await hashPassword('Kju@2026Secure');
     expect(await verifyPassword('Kju@2026Secure', hash)).toBe(true);
     expect(await verifyPassword('WrongPassword', hash)).toBe(false);
+  });
+
+  it('1a. Authentication falls back to direct department assignments before migration 008', async () => {
+    const legacySchemaDb = {
+      async query(sql: string) {
+        if (sql.includes('FROM users u')) {
+          return { rows: [{
+            id: '10000000-0000-4000-8000-000000000001',
+            email: 'leader@example.test',
+            full_name: 'Department Leader',
+            status: 'ACTIVE',
+            token_version: 0,
+            role_code: 'DEPARTMENT_LEADER',
+            role_name: 'Department Leader',
+            volunteer_id: null,
+          }] };
+        }
+        if (sql.includes('FROM role_permissions')) return { rows: [{ code: 'volunteers:view_dept' }] };
+        if (sql.includes('WITH authorized_departments')) {
+          throw Object.assign(new Error('relation "department_access_group_members" does not exist'), { code: '42P01' });
+        }
+        if (sql.includes('FROM department_assignments')) {
+          return { rows: [{ department_id: '20000000-0000-4000-8000-000000000002', department_name: 'Computer Science' }] };
+        }
+        throw new Error(`Unexpected query in legacy-schema test: ${sql}`);
+      },
+    } as unknown as DbPool;
+
+    const user = await loadAuthenticatedUser(legacySchemaDb, '10000000-0000-4000-8000-000000000001');
+    expect(user?.departmentIds).toEqual(['20000000-0000-4000-8000-000000000002']);
+    expect(user?.permissions).toContain('volunteers:view_dept');
   });
 
   it('2. Upload magic-byte verification blocks spoofed binaries disguised as PDF/PNG/XLSX', () => {

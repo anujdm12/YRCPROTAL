@@ -50,8 +50,7 @@ export async function loadAuthenticatedUser(
     [row.role_code],
   );
 
-  const deptRes = await db.query<{ department_id: string; department_name: string }>(
-    `WITH authorized_departments AS (
+  const departmentScopeQuery = `WITH authorized_departments AS (
        SELECT da.department_id, d.name AS department_name
        FROM department_assignments da
        JOIN departments d ON d.id = da.department_id
@@ -70,9 +69,24 @@ export async function loadAuthenticatedUser(
      )
      SELECT department_id, department_name
      FROM authorized_departments
-     ORDER BY department_name`,
-    [userId],
-  );
+     ORDER BY department_name`;
+  let deptRes;
+  try {
+    deptRes = await db.query<{ department_id: string; department_name: string }>(departmentScopeQuery, [userId]);
+  } catch (err) {
+    // Keep authentication compatible with databases that have not yet applied
+    // migration 008. In that case users retain only their direct assignments;
+    // shared department membership becomes available as soon as the migration runs.
+    if ((err as { code?: string })?.code !== '42P01') throw err;
+    deptRes = await db.query<{ department_id: string; department_name: string }>(
+      `SELECT da.department_id, d.name AS department_name
+       FROM department_assignments da
+       JOIN departments d ON d.id = da.department_id
+       WHERE da.user_id = $1 AND da.is_active = TRUE AND d.status = 'ACTIVE'
+       ORDER BY d.name`,
+      [userId],
+    );
+  }
 
   const departmentIds = deptRes.rows.map((d) => d.department_id);
   const departmentNames = deptRes.rows.map((d) => d.department_name);
