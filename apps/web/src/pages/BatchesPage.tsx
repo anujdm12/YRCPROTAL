@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRightCircle, Layers, Pencil, Plus } from 'lucide-react';
+import { ArrowRightCircle, Layers, Pencil, Plus, Trash2 } from 'lucide-react';
 import { PERMISSIONS } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, api } from '../lib/api';
+import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 import {
   GlassCard,
   Modal,
@@ -14,10 +15,14 @@ import {
 } from '../components/ui/GlassUI';
 
 export function BatchesPage() {
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
   const [batches, setBatches] = useState<any[]>([]);
   const [semDefs, setSemDefs] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<Array<{ id: string; name: string; code?: string }>>([]);
+  const [departmentId, setDepartmentId] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [deleteBatchTarget, setDeleteBatchTarget] = useState<any | null>(null);
+  const [deletingBatch, setDeletingBatch] = useState(false);
   const [scheduleTarget, setScheduleTarget] = useState<{ batch: any; semester: any } | null>(null);
   const [scheduleForm, setScheduleForm] = useState({ academicYear: '', startDate: '', endDate: '' });
   const [progressTarget, setProgressTarget] = useState<{ batch: any; targetSemesterId: string } | null>(null);
@@ -32,16 +37,31 @@ export function BatchesPage() {
     initialSemesterNumber: 1,
   });
 
-  const load = () => {
-    api.get<{ batches: any[]; semesterDefinitions: any[] }>('/batches').then((d) => {
+  const load = (selectedDepartmentId = departmentId) => {
+    const query = selectedDepartmentId ? `?departmentId=${encodeURIComponent(selectedDepartmentId)}` : '';
+    api.get<{ batches: any[]; semesterDefinitions: any[] }>(`/batches${query}`).then((d) => {
       setBatches(d.batches);
       setSemDefs(d.semesterDefinitions);
-    });
+    }).catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Unable to load batch summaries.'));
   };
 
   useEffect(() => {
-    load();
-  }, []);
+    api.get<Array<{ id: string; name: string; code?: string; isAssignedScope?: boolean }>>('/departments')
+      .then((rows) => setDepartments(
+        rows
+          .filter((department) => user?.role === 'SUPER_ADMIN' || department.isAssignedScope)
+          .map(({ id, name, code }) => ({ id, name, code })),
+      ))
+      .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Unable to load departments.'));
+  }, [user?.role]);
+
+  useEffect(() => {
+    load(departmentId);
+  }, [departmentId]);
+
+  const handleDepartmentChange = (nextDepartmentId: string) => {
+    setDepartmentId(nextDepartmentId);
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,6 +122,21 @@ export function BatchesPage() {
     }
   };
 
+  const handleDeleteBatch = async () => {
+    if (!deleteBatchTarget) return;
+    setError(null);
+    setDeletingBatch(true);
+    try {
+      await api.delete(`/batches/${deleteBatchTarget.id}`);
+      setDeleteBatchTarget(null);
+      load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to delete this batch.');
+    } finally {
+      setDeletingBatch(false);
+    }
+  };
+
   const canManage = hasPermission(PERMISSIONS.BATCHES_MANAGE);
 
   return (
@@ -110,11 +145,33 @@ export function BatchesPage() {
         title="Academic Batch Management"
         subtitle="Independent admission cohorts with isolated semester timelines and automatic snapshot preservation"
         actions={
-          canManage && (
-            <button type="button" onClick={() => setCreateOpen(true)} className={btnPrimaryCls}>
-              <Plus className="w-4 h-4" /> Create Academic Batch
-            </button>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            {departments.length > 1 && (
+              <select
+                value={departmentId}
+                onChange={(event) => handleDepartmentChange(event.target.value)}
+                className={`${inputCls} min-w-56`}
+                aria-label="Filter batch summaries by department"
+              >
+                <option value="">
+                  {departments.some((department) => department.code === 'CA')
+                    && departments.some((department) => department.code === 'CSTD')
+                    ? 'Both shared departments together'
+                    : 'All authorized departments'}
+                </option>
+                {departments.map((department) => (
+                  <option key={department.id} value={department.id} className="bg-zinc-900">
+                    {department.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {canManage && (
+              <button type="button" onClick={() => setCreateOpen(true)} className={btnPrimaryCls}>
+                <Plus className="w-4 h-4" /> Create Academic Batch
+              </button>
+            )}
+          </div>
         }
       />
 
@@ -144,6 +201,7 @@ export function BatchesPage() {
                 </div>
               </div>
 
+              <div className="flex flex-wrap items-center gap-2">
               {canManage && b.semesters?.length > 0 && (
                 <button
                   type="button"
@@ -158,6 +216,12 @@ export function BatchesPage() {
                   Progress Batch Semester
                 </button>
               )}
+              {canManage && (
+                <button type="button" onClick={() => setDeleteBatchTarget(b)} className={`${btnSecondaryCls} border-rose-500/30 text-rose-300 hover:bg-rose-500/10`}>
+                  <Trash2 className="h-4 w-4" /> Delete Batch
+                </button>
+              )}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
@@ -287,6 +351,22 @@ export function BatchesPage() {
             </div>
             <button type="submit" className={`${btnPrimaryCls} w-full`}>Save Semester Schedule</button>
           </form>
+        )}
+      </Modal>
+
+      <Modal open={Boolean(deleteBatchTarget)} onClose={() => !deletingBatch && setDeleteBatchTarget(null)} title="Permanently Delete Batch">
+        {deleteBatchTarget && (
+          <div className="space-y-4">
+            <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-100">
+              Delete {deleteBatchTarget.name} ({deleteBatchTarget.batch_code}) and its semester schedule? This works for active batches only when no volunteers, events, enrollments, attendance, or other retained records depend on them. Linked records will never be deleted.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" disabled={deletingBatch} onClick={() => setDeleteBatchTarget(null)} className={btnSecondaryCls}>Cancel</button>
+              <button type="button" disabled={deletingBatch} onClick={() => void handleDeleteBatch()} className="inline-flex items-center gap-2 rounded-xl bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-600 disabled:opacity-50">
+                <Trash2 className="h-4 w-4" /> {deletingBatch ? 'Deleting…' : 'Permanently Delete Batch'}
+              </button>
+            </div>
+          </div>
         )}
       </Modal>
     </div>

@@ -23,7 +23,26 @@ import { AppError, errorMiddleware } from './utils/errors.js';
 
 export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) {
   const app = express();
-  const allowedClientOrigins = env.clientOrigin.split(',').map((origin) => origin.trim().replace(/\/+$/, ''));
+  const normalizeOrigin = (value: string) => {
+    try {
+      return new URL(value).origin;
+    } catch {
+      return value.trim().replace(/\/+$/, '');
+    }
+  };
+  const allowedClientOrigins = new Set(env.clientOrigin.split(',').map(normalizeOrigin));
+  const isSameOrigin = (req: express.Request, origin: string) => {
+    try {
+      const parsedOrigin = new URL(origin);
+      const forwardedHost = (req.get('x-forwarded-host') ?? req.get('host') ?? '').split(',')[0].trim();
+      const forwardedProtocol = (req.get('x-forwarded-proto') ?? req.protocol).split(',')[0].trim().toLowerCase();
+      return Boolean(forwardedHost)
+        && parsedOrigin.host.toLowerCase() === forwardedHost.toLowerCase()
+        && parsedOrigin.protocol === `${forwardedProtocol}:`;
+    } catch {
+      return false;
+    }
+  };
   let registrationIdentityLimiter: ReturnType<typeof rateLimit> | undefined;
   app.set('trust proxy', 1);
 
@@ -35,7 +54,13 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
 
   app.use(
     cors({
-      origin: allowedClientOrigins,
+      origin: (origin, callback) => {
+        if (!origin || allowedClientOrigins.has(normalizeOrigin(origin))) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
       credentials: true,
     }),
   );
@@ -106,7 +131,7 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
       const hasCookie = Boolean(req.headers.cookie?.includes('yrc_'));
       const origin = req.headers.origin;
       if (!hasAuthHeader && hasCookie && origin) {
-        if (!allowedClientOrigins.includes(origin.replace(/\/+$/, ''))) {
+        if (!allowedClientOrigins.has(normalizeOrigin(origin)) && !isSameOrigin(req, origin)) {
           return next(new AppError(403, 'CSRF_ORIGIN_MISMATCH', 'Cross-origin request rejected.'));
         }
       }
@@ -117,7 +142,7 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
   app.get('/api/v1/health', async (req, res, next) => {
     try {
       await req.db.query('SELECT 1');
-      const requiredMigration = '006_admin_password_resets.sql';
+      const requiredMigration = '008_shared_department_access.sql';
       const migration = await req.db.query<{ filename: string }>(
         `SELECT filename FROM schema_migrations WHERE filename = $1 LIMIT 1`,
         [requiredMigration],

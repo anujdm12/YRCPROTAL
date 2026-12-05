@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BarChart3, Download, FileSpreadsheet, FileText } from 'lucide-react';
 import { api, apiRequest, withGlobalLoading } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import { GlassCard, PageHeader, btnPrimaryCls, btnSecondaryCls, inputCls } from '../components/ui/GlassUI';
 
 const REPORT_LIST = [
@@ -15,24 +16,64 @@ const REPORT_LIST = [
 ];
 
 export function ReportsPage() {
+  const { user } = useAuth();
   const [reportType, setReportType] = useState(REPORT_LIST[0].id);
+  const [departmentId, setDepartmentId] = useState('');
+  const [departments, setDepartments] = useState<Array<{ id: string; name: string; code?: string }>>([]);
   const [reportData, setReportData] = useState<{
     title: string;
     columns: string[];
     rows: Record<string, unknown>[];
   } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api.get<Array<{ id: string; name: string; code?: string; isAssignedScope?: boolean }>>('/departments')
+      .then((rows) => {
+        if (!active) return;
+        setDepartments(rows
+          .filter((department) => user?.role === 'SUPER_ADMIN' || department.isAssignedScope)
+          .map(({ id, name, code }) => ({ id, name, code })));
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load department options.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.role]);
 
   useEffect(() => {
     setLoading(true);
+    setError(null);
+    setReportData(null);
+    const query = new URLSearchParams();
+    if (departmentId) query.set('departmentId', departmentId);
+    let active = true;
     api
-      .get<{ title: string; columns: string[]; rows: Record<string, unknown>[] }>(`/reports/${reportType}`)
-      .then(setReportData)
-      .finally(() => setLoading(false));
-  }, [reportType]);
+      .get<{ title: string; columns: string[]; rows: Record<string, unknown>[] }>(
+        `/reports/${reportType}${query.size ? `?${query.toString()}` : ''}`,
+      )
+      .then((data) => {
+        if (active) setReportData(data);
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load this report.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reportType, departmentId]);
 
   const exportCsv = async () => {
-    const res = await apiRequest<Response>(`/reports/${reportType}?format=csv`, { raw: true });
+    const query = new URLSearchParams({ format: 'csv' });
+    if (departmentId) query.set('departmentId', departmentId);
+    const res = await apiRequest<Response>(`/reports/${reportType}?${query.toString()}`, { raw: true });
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -124,12 +165,38 @@ export function ReportsPage() {
             </option>
           ))}
         </select>
+        {departments.length > 1 && (
+          <select
+            value={departmentId}
+            onChange={(event) => setDepartmentId(event.target.value)}
+            className={`${inputCls} min-w-56`}
+            aria-label="Filter report by department"
+          >
+            <option value="">
+              {departments.some((department) => department.code === 'CA')
+                && departments.some((department) => department.code === 'CSTD')
+                ? 'Both shared departments together'
+                : user?.role === 'SUPER_ADMIN' ? 'All departments' : 'All authorized departments'}
+            </option>
+            {departments.map((department) => (
+              <option key={department.id} value={department.id} className="bg-zinc-900">
+                {department.name}
+              </option>
+            ))}
+          </select>
+        )}
         {reportData && (
           <span className="text-xs font-mono text-zinc-400 ml-auto">
             {reportData.rows.length} record(s)
           </span>
         )}
       </GlassCard>
+
+      {error && (
+        <div className="rounded-xl bg-rose-500/15 border border-rose-500/30 p-3 text-xs text-rose-200">
+          {error}
+        </div>
+      )}
 
       <div className="flex items-center gap-4 rounded-2xl border border-white/[.08] bg-white/[.025] px-4 py-3 sm:px-5">
         <div className="rounded-lg bg-white px-2.5 py-2"><img src="/branding/kju-wordmark-blue.png" alt="Kristu Jayanti University" className="h-6 w-auto max-w-40 object-contain" /></div>

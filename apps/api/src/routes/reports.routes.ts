@@ -107,15 +107,29 @@ reportsRouter.get(
         `SELECT e.title AS "Event Title", ec.name AS "Category",
                 TO_CHAR(e.event_date, 'YYYY-MM-DD') AS "Event Date",
                 e.location AS "Location", e.status AS "Status",
-                COUNT(DISTINCT ep.id) FILTER (WHERE ep.registration_status = 'REGISTERED')::int AS "Registered",
-                COUNT(DISTINCT ar.id) FILTER (WHERE ar.status IN ('PRESENT', 'EXCUSED'))::int AS "Present"
+                COUNT(DISTINCT ep.id) FILTER (
+                  WHERE ep.registration_status = 'REGISTERED'
+                    AND ($1::uuid[] IS NULL OR epv.department_id = ANY($1::uuid[]))
+                )::int AS "Registered",
+                COUNT(DISTINCT ar.id) FILTER (
+                  WHERE ar.status IN ('PRESENT', 'EXCUSED')
+                    AND ($1::uuid[] IS NULL OR arv.department_id = ANY($1::uuid[]))
+                )::int AS "Present"
          FROM events e
          JOIN event_categories ec ON ec.id = e.category_id
          LEFT JOIN event_participants ep ON ep.event_id = e.id
+         LEFT JOIN volunteers epv ON epv.id = ep.volunteer_id
          LEFT JOIN attendance_records ar ON ar.event_id = e.id
-         ${deptFilterIds ? 'LEFT JOIN volunteers v ON v.id = ar.volunteer_id WHERE (e.department_id = ANY($1::uuid[]) OR v.department_id = ANY($1::uuid[]) OR e.department_id IS NULL)' : ''}
+         LEFT JOIN volunteers arv ON arv.id = ar.volunteer_id
+         WHERE ($1::uuid[] IS NULL
+           OR e.department_id = ANY($1::uuid[])
+           OR e.department_id IS NULL
+           OR EXISTS (
+             SELECT 1 FROM event_departments ed
+             WHERE ed.event_id = e.id AND ed.department_id = ANY($1::uuid[])
+           ))
          GROUP BY e.id, ec.name ORDER BY e.event_date DESC`,
-        deptFilterIds ? [deptFilterIds] : [],
+        [deptFilterIds],
       );
       rows = q.rows;
     } else if (type === 'attendance') {

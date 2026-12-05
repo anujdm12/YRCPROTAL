@@ -51,10 +51,26 @@ export async function loadAuthenticatedUser(
   );
 
   const deptRes = await db.query<{ department_id: string; department_name: string }>(
-    `SELECT da.department_id, d.name AS department_name
-     FROM department_assignments da
-     JOIN departments d ON d.id = da.department_id
-     WHERE da.user_id = $1 AND da.is_active = TRUE AND d.status = 'ACTIVE'`,
+    `WITH authorized_departments AS (
+       SELECT da.department_id, d.name AS department_name
+       FROM department_assignments da
+       JOIN departments d ON d.id = da.department_id
+       WHERE da.user_id = $1 AND da.is_active = TRUE AND d.status = 'ACTIVE'
+
+       UNION
+
+       SELECT shared.department_id, d.name AS department_name
+       FROM department_assignments da
+       JOIN department_access_group_members assigned
+         ON assigned.department_id = da.department_id AND assigned.role_id = da.role_id
+       JOIN department_access_group_members shared
+         ON shared.group_code = assigned.group_code AND shared.role_id = da.role_id
+       JOIN departments d ON d.id = shared.department_id AND d.status = 'ACTIVE'
+       WHERE da.user_id = $1 AND da.is_active = TRUE
+     )
+     SELECT department_id, department_name
+     FROM authorized_departments
+     ORDER BY department_name`,
     [userId],
   );
 

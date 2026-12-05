@@ -21,7 +21,7 @@ function createInProcessClient(app: ReturnType<typeof createApp>) {
   async function send(
     method: string,
     urlPath: string,
-    options: { token?: string; body?: unknown } = {},
+    options: { token?: string; body?: unknown; headers?: Record<string, string> } = {},
   ): Promise<TestResponse> {
     const [rawPath, queryString] = urlPath.split('?');
     const queryStringParameters: Record<string, string> = {};
@@ -33,6 +33,7 @@ function createInProcessClient(app: ReturnType<typeof createApp>) {
 
     const headers: Record<string, string> = {
       host: 'localhost',
+      ...options.headers,
     };
     if (options.token) {
       headers.authorization = `Bearer ${options.token}`;
@@ -73,7 +74,7 @@ function createInProcessClient(app: ReturnType<typeof createApp>) {
 
   return {
     get: (path: string, token?: string) => send('GET', path, { token }),
-    post: (path: string, body?: unknown, token?: string) => send('POST', path, { body, token }),
+    post: (path: string, body?: unknown, token?: string, headers?: Record<string, string>) => send('POST', path, { body, token, headers }),
     patch: (path: string, body?: unknown, token?: string) => send('PATCH', path, { body, token }),
     delete: (path: string, token?: string) => send('DELETE', path, { token }),
   };
@@ -88,6 +89,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
   let commDeptId = '';
   let csAdminToken = '';
   let commAdminToken = '';
+  let sharedLeaderToken = '';
   let batch2026Id = '';
   let batch2027Id = '';
   let sem1Id = '';
@@ -118,7 +120,26 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(res.status).toBe(200);
     expect(res.body.data.institution).toBe('Kristu Jayanti University (KJU), Bengaluru');
     expect(res.body.data.system).toBe('YRC SYS 2.0');
-    expect(res.body.data.databaseSchema).toBe('006_admin_password_resets.sql');
+    expect(res.body.data.databaseSchema).toBe('008_shared_department_access.sql');
+  });
+
+  it('1a. Same-origin cookie requests pass CSRF checks even when the origin is not configured explicitly', async () => {
+    const body = { registrationNumber: 'NO-SUCH-APPLICATION', email: 'nobody@example.com' };
+    const sameOrigin = await client.post('/api/v1/auth/registration-status', body, undefined, {
+      origin: 'https://yrc-kju.netlify.app',
+      host: 'yrc-kju.netlify.app',
+      cookie: 'yrc_refresh_token=test-token',
+    });
+    expect(sameOrigin.status).toBe(404);
+    expect(sameOrigin.body.error.code).toBe('APPLICATION_NOT_FOUND');
+
+    const untrustedOrigin = await client.post('/api/v1/auth/registration-status', body, undefined, {
+      origin: 'https://untrusted.example',
+      host: 'yrc-kju.netlify.app',
+      cookie: 'yrc_refresh_token=test-token',
+    });
+    expect(untrustedOrigin.status).toBe(403);
+    expect(untrustedOrigin.body.error.code).toBe('CSRF_ORIGIN_MISMATCH');
   });
 
   it('2. Super Admin login & permanent institutional lock verification', async () => {
@@ -204,8 +225,10 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     const deptRes = await client.get('/api/v1/departments', superAdminToken);
     expect(deptRes.status).toBe(200);
     const cs = deptRes.body.data.find((d: { code: string }) => d.code === 'CSTD');
+    const ca = deptRes.body.data.find((d: { code: string }) => d.code === 'CA');
     const comm = deptRes.body.data.find((d: { code: string }) => d.code === 'COMM');
     expect(cs).toBeDefined();
+    expect(ca).toBeDefined();
     expect(comm).toBeDefined();
     csDeptId = cs.id;
     commDeptId = comm.id;
@@ -245,6 +268,58 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       password: 'Password@123',
     });
     commAdminToken = commLogin.body.data.accessToken;
+
+    const assignLeader = await client.post(
+      `/api/v1/departments/${ca.id}/assignments`,
+      {
+        email: 'ca.leader@kristujayanti.com',
+        fullName: 'Computer Applications Leader',
+        password: 'Password@123',
+        roleCode: 'DEPARTMENT_LEADER',
+      },
+      superAdminToken,
+    );
+    expect(assignLeader.status).toBe(201);
+    const leaderLogin = await client.post('/api/v1/auth/login', {
+      email: 'ca.leader@kristujayanti.com',
+      password: 'Password@123',
+    });
+    sharedLeaderToken = leaderLogin.body.data.accessToken;
+
+    const assignSecretary = await client.post(
+      `/api/v1/departments/${csDeptId}/assignments`,
+      {
+        email: 'cstd.secretary@kristujayanti.com',
+        fullName: 'Computational Studies Joint Secretary',
+        password: 'Password@123',
+        roleCode: 'JOINT_SECRETARY',
+      },
+      superAdminToken,
+    );
+    expect(assignSecretary.status).toBe(201);
+    const secretaryLogin = await client.post('/api/v1/auth/login', {
+      email: 'cstd.secretary@kristujayanti.com',
+      password: 'Password@123',
+    });
+    const secretaryToken = secretaryLogin.body.data.accessToken;
+
+    for (const token of [sharedLeaderToken, secretaryToken]) {
+      const session = await client.get('/api/v1/auth/me', token);
+      expect(session.body.data.user.departmentIds).toContain(ca.id);
+      expect(session.body.data.user.departmentIds).toContain(csDeptId);
+      expect(session.body.data.user.departmentIds).not.toContain(commDeptId);
+      expect((await client.get(`/api/v1/volunteers?departmentId=${ca.id}`, token)).status).toBe(200);
+      expect((await client.get(`/api/v1/volunteers?departmentId=${csDeptId}`, token)).status).toBe(200);
+      expect((await client.get('/api/v1/volunteers', token)).status).toBe(200);
+      expect((await client.get(`/api/v1/volunteers?departmentId=${commDeptId}`, token)).status).toBe(403);
+      expect((await client.get(`/api/v1/batches?departmentId=${ca.id}`, token)).status).toBe(200);
+      expect((await client.get(`/api/v1/batches?departmentId=${csDeptId}`, token)).status).toBe(200);
+      expect((await client.get(`/api/v1/batches?departmentId=${commDeptId}`, token)).status).toBe(403);
+    }
+
+    expect((await client.get(`/api/v1/volunteers?departmentId=${ca.id}`, csAdminToken)).status).toBe(403);
+    expect((await client.get('/api/v1/reports/volunteer-directory', sharedLeaderToken)).status).toBe(200);
+    expect((await client.get(`/api/v1/reports/volunteer-directory?departmentId=${ca.id}`, sharedLeaderToken)).status).toBe(200);
 
     const forbiddenBatch = await client.post(
       '/api/v1/batches',
@@ -490,6 +565,24 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(ev2.status).toBe(201);
     secondEventId = ev2.body.data.id;
 
+    const departmentalEvent = await client.post(
+      '/api/v1/events',
+      {
+        title: 'Computational Studies Department Activity',
+        description: 'A department-only computational studies activity.',
+        categoryId: bloodCatId,
+        departmentId: csDeptId,
+        eventDate: new Date().toISOString(),
+        location: 'KJU Computer Lab',
+        status: 'PUBLISHED',
+        batchSemesterMappings: [{ batchId: batch2026Id, semesterId: sem3Id }],
+      },
+      csAdminToken,
+    );
+    expect(departmentalEvent.status).toBe(201);
+    expect((await client.get(`/api/v1/events/${departmentalEvent.body.data.id}`, sharedLeaderToken)).status).toBe(200);
+    expect((await client.get(`/api/v1/events/${departmentalEvent.body.data.id}`, commAdminToken)).status).toBe(403);
+
     const scan2026 = await client.post(
       '/api/v1/attendance/scan-qr',
       { eventId: sharedEventId, qrTokenOrRegNo: vol2026Qr },
@@ -511,6 +604,16 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
 
     const att2027 = await client.get(`/api/v1/attendance?volunteerId=${vol2027Id}`, commAdminToken);
     expect(att2027.body.data[0].semester_label).toBe('1st Semester');
+
+    const sharedEventDetails = await client.get(`/api/v1/events/${sharedEventId}`, sharedLeaderToken);
+    expect(sharedEventDetails.status).toBe(200);
+    expect(sharedEventDetails.body.data.stats.present_count).toBe(1);
+    expect(sharedEventDetails.body.data.participants.every(
+      (participant: { department_id: string }) => participant.department_id === csDeptId,
+    )).toBe(true);
+    const sharedEventList = await client.get('/api/v1/events', sharedLeaderToken);
+    const listedSharedEvent = sharedEventList.body.data.find((event: { id: string }) => event.id === sharedEventId);
+    expect(listedSharedEvent.attendance_count).toBe(1);
   });
 
   it('6. QR duplicate prevention & audited manual attendance correction', async () => {
@@ -585,6 +688,35 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(restoreRes.body.data.eligibilityStatus).toBe('ELIGIBLE');
   });
 
+  it('7a. Semester eligibility reports are isolated by semester, batch, department, and export scope', async () => {
+    const sem3 = await client.get(`/api/v1/eligibility/semester-report?semesterId=${sem3Id}`, superAdminToken);
+    expect(sem3.status).toBe(200);
+    expect(sem3.body.data.summary).toMatchObject({ total: 1, eligible: 1, notEligible: 0, percentage: 100 });
+    expect(sem3.body.data.rows[0]).toMatchObject({
+      volunteer_name: 'Ananya Rao',
+      registration_number: '26BCAA101',
+      academic_batch: '2026',
+      semester: '3rd Semester',
+      eligibility: 'ELIGIBLE',
+    });
+
+    const sem1 = await client.get(`/api/v1/eligibility/semester-report?semesterId=${sem1Id}`, superAdminToken);
+    expect(sem1.status).toBe(200);
+    expect(sem1.body.data.rows.every((row: { semester_id: string }) => row.semester_id === sem1Id)).toBe(true);
+    expect(sem1.body.data.rows.some((row: { volunteer_name: string }) => row.volunteer_name === 'Rohan Nair')).toBe(true);
+
+    const scoped = await client.get(`/api/v1/eligibility/semester-report?semesterId=${sem1Id}`, csAdminToken);
+    expect(scoped.status).toBe(200);
+    expect(scoped.body.data.rows.every((row: { department_id: string }) => row.department_id === csDeptId)).toBe(true);
+    expect((await client.get(`/api/v1/eligibility/semester-report?semesterId=${sem1Id}&departmentId=${commDeptId}`, csAdminToken)).status).toBe(403);
+
+    const csv = await client.get(`/api/v1/eligibility/semester-report?semesterId=${sem3Id}&batchId=${batch2026Id}&format=csv`, superAdminToken);
+    expect(csv.status).toBe(200);
+    expect(csv.text).toContain('Registration Number');
+    expect(csv.text).toContain('26BCAA101');
+    expect(csv.text).not.toContain('27BCOM205');
+  });
+
   it('8. Batch progression preserves snapshots & volunteer deactivation retains historical records', async () => {
     const batchRes = await client.get('/api/v1/batches', superAdminToken);
     const sem4Id = batchRes.body.data.semesterDefinitions.find(
@@ -598,6 +730,14 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     );
     expect(progRes.status).toBe(200);
     expect(progRes.body.data.snapshotted).toBeGreaterThanOrEqual(1);
+    const historicReport = await client.get(`/api/v1/eligibility/semester-report?semesterId=${sem3Id}&batchId=${batch2026Id}`, superAdminToken);
+    expect(historicReport.status).toBe(200);
+    expect(historicReport.body.data.rows).toHaveLength(1);
+    expect(historicReport.body.data.rows[0]).toMatchObject({
+      volunteer_name: 'Ananya Rao',
+      eligibility: 'ELIGIBLE',
+      is_snapshot: true,
+    });
 
     const deactRes = await client.patch(
       `/api/v1/volunteers/${vol2026Id}`,

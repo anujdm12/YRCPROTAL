@@ -126,7 +126,7 @@ export function AppShell() {
     },
     {
       to: '/eligibility',
-      label: 'Credit Eligibility',
+      label: 'Semester-wise Eligibility',
       icon: <Award className="w-4 h-4" />,
       show: true,
     },

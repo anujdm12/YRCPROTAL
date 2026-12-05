@@ -1,7 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { PERMISSIONS, createBatchSchema } from '@yrc/shared';
-import { requireAuth, requirePermission } from '../middleware/auth.js';
+import {
+  assertDepartmentAccess,
+  isSuperAdmin,
+  requireAuth,
+  requirePermission,
+} from '../middleware/auth.js';
 import { snapshotBatchSemesterEligibility } from '../services/eligibility.service.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { AppError, asyncHandler } from '../utils/errors.js';
@@ -14,6 +19,15 @@ batchesRouter.use(requireAuth);
 batchesRouter.get(
   '/',
   asyncHandler(async (req, res) => {
+    const user = req.authUser!;
+    const requestedDepartmentId = req.query.departmentId
+      ? z.string().uuid().parse(req.query.departmentId)
+      : undefined;
+    if (requestedDepartmentId) assertDepartmentAccess(user, requestedDepartmentId);
+    const departmentScope = isSuperAdmin(user)
+      ? requestedDepartmentId ? [requestedDepartmentId] : null
+      : requestedDepartmentId ? [requestedDepartmentId] : user.departmentIds;
+
     const [batchesRes, semestersRes, bsRes] = await Promise.all([
       req.db.query(
         `SELECT ab.*,
@@ -21,8 +35,10 @@ batchesRouter.get(
                 COUNT(DISTINCT v.id)::int AS total_volunteers
          FROM academic_batches ab
          LEFT JOIN volunteers v ON v.batch_id = ab.id
+           AND ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
          GROUP BY ab.id
          ORDER BY ab.start_year DESC, ab.batch_code DESC`,
+        [departmentScope],
       ),
       req.db.query(`SELECT * FROM semesters ORDER BY semester_number ASC`),
       req.db.query(
@@ -167,6 +183,39 @@ batchesRouter.patch(
   }),
 );
 
+batchesRouter.delete(
+  '/:id',
+  requirePermission(PERMISSIONS.BATCHES_MANAGE),
+  asyncHandler(async (req, res) => {
+    const batchId = z.string().uuid().parse(req.params.id);
+    try {
+      await req.db.withTransaction(async (tx) => {
+        const batchRes = await tx.query<{ id: string; name: string; status: string }>(
+          'SELECT id, name, status FROM academic_batches WHERE id = $1 FOR UPDATE',
+          [batchId],
+        );
+        const batch = batchRes.rows[0];
+        if (!batch) throw new AppError(404, 'BATCH_NOT_FOUND', 'Academic batch not found.');
+        await recordAuditLog(tx, {
+          actorUserId: req.authUser!.id,
+          action: 'BATCH_PERMANENTLY_DELETED',
+          entityType: 'academic_batch',
+          entityId: batch.id,
+          metadata: { status: batch.status },
+          req,
+        });
+        await tx.query('DELETE FROM academic_batches WHERE id = $1', [batch.id]);
+      });
+    } catch (err) {
+      if ((err as { code?: string }).code === '23503') {
+        throw new AppError(409, 'BATCH_HAS_RETAINED_RECORDS', 'This batch is linked to volunteers or institutional history and cannot be deleted. Linked records were left untouched.');
+      }
+      throw err;
+    }
+    res.json({ success: true, message: 'Academic batch permanently deleted.' });
+  }),
+);
+
 // Edit the schedule fields for one semester slot without changing progression state.
 batchesRouter.patch(
   '/:id/semesters/:batchSemesterId',
@@ -284,10 +333,6 @@ batchesRouter.delete(
         );
         const slot = slotRes.rows[0];
         if (!slot) throw new AppError(404, 'BATCH_SEMESTER_NOT_FOUND', 'Semester slot not found for this batch.');
-        if (slot.is_current || slot.status !== 'UPCOMING') {
-          throw new AppError(409, 'SEMESTER_SLOT_NOT_REMOVABLE', 'Only upcoming, non-current semester slots can be deleted.');
-        }
-
         await tx.query('DELETE FROM batch_semesters WHERE id = $1', [batchSemesterId]);
         await recordAuditLog(tx, {
           actorUserId: req.authUser!.id,

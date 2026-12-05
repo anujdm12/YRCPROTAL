@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { Award, CheckCircle2, FileUp, XCircle } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Award, CheckCircle2, Download, FileSpreadsheet, FileUp, FilterX, Search, XCircle } from 'lucide-react';
 import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
-import { ApiError, api } from '../lib/api';
+import { ApiError, api, apiRequest } from '../lib/api';
 import {
   GlassCard,
   Modal,
@@ -11,7 +11,19 @@ import {
   btnPrimaryCls,
   btnSecondaryCls,
   inputCls,
+  StatTile,
 } from '../components/ui/GlassUI';
+
+type ReportOptions = {
+  batches: Array<{ id: string; batch_code: string; name: string }>;
+  semesters: Array<{ id: string; label: string; semester_number: number }>;
+  departments: Array<{ id: string; name: string; code: string }>;
+  slots: Array<{ batch_semester_id: string; batch_id: string; semester_id: string; academic_year: string; is_current: boolean; semester_status: string; batch_code: string; semester_label: string; semester_number: number }>;
+};
+type SemesterReport = {
+  rows: Array<Record<string, any>>;
+  summary: { total: number; eligible: number; notEligible: number; percentage: number };
+};
 
 export function EligibilityPage() {
   const { user, hasPermission } = useAuth();
@@ -29,6 +41,22 @@ export function EligibilityPage() {
   });
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reportOptions, setReportOptions] = useState<ReportOptions | null>(null);
+  const [semesterId, setSemesterId] = useState('');
+  const [batchId, setBatchId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
+  const [search, setSearch] = useState('');
+  const [report, setReport] = useState<SemesterReport | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const canViewReport = !isVolunteer && hasPermission(PERMISSIONS.ELIGIBILITY_VIEW_BREAKDOWN);
+  const canExportReport = user?.role === ROLES.SUPER_ADMIN ||
+    hasPermission(PERMISSIONS.REPORTS_EXPORT_UNIVERSITY) ||
+    hasPermission(PERMISSIONS.REPORTS_EXPORT_DEPARTMENT);
+  const semesterSlots = useMemo(
+    () => (reportOptions?.slots ?? []).filter((slot) => slot.semester_id === semesterId),
+    [reportOptions, semesterId],
+  );
 
   const load = () => {
     api.get<any[]>('/certificates').then(setCertificates);
@@ -42,6 +70,95 @@ export function EligibilityPage() {
   useEffect(() => {
     load();
   }, [isVolunteer]);
+
+  useEffect(() => {
+    if (!canViewReport) return;
+    let active = true;
+    api.get<ReportOptions>('/eligibility/semester-report/options')
+      .then((options) => {
+        if (!active) return;
+        setReportOptions(options);
+        setSemesterId((current) => current || options.semesters[0]?.id || '');
+      })
+      .catch((err) => active && setReportError(err instanceof ApiError ? err.message : 'Could not load semester report filters.'));
+    return () => { active = false; };
+  }, [canViewReport]);
+
+  useEffect(() => {
+    if (!canViewReport || !semesterId) {
+      setReport(null);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ semesterId });
+      if (batchId) params.set('batchId', batchId);
+      if (departmentId) params.set('departmentId', departmentId);
+      if (search.trim()) params.set('search', search.trim());
+      setReportLoading(true);
+      setReportError(null);
+      api.get<SemesterReport>(`/eligibility/semester-report?${params.toString()}`)
+        .then((data) => active && setReport(data))
+        .catch((err) => active && setReportError(err instanceof ApiError ? err.message : 'Could not load semester eligibility.'))
+        .finally(() => active && setReportLoading(false));
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [canViewReport, semesterId, batchId, departmentId, search]);
+
+  const resetReportFilters = () => {
+    setBatchId('');
+    setDepartmentId('');
+    setSearch('');
+  };
+
+  const exportSemesterExcel = async () => {
+    if (!report || !canExportReport) return;
+    const XLSX = await import('xlsx');
+    const selectedSemester = reportOptions?.semesters.find((semester) => semester.id === semesterId);
+    const selectedBatch = reportOptions?.batches.find((batch) => batch.id === batchId);
+    const selectedDepartment = reportOptions?.departments.find((department) => department.id === departmentId);
+    const generated = new Date().toLocaleString();
+    const columns = ['Sl. No.', 'Volunteer Name', 'Registration Number', 'Department', 'Academic Batch', 'Semester', 'Credit Eligibility', 'Status'];
+    const rows = report.rows.map((row) => [row.serial_number, row.volunteer_name, row.registration_number, row.department, row.academic_batch, row.semester, row.eligibility === 'ELIGIBLE' ? 'Eligible' : 'Not Eligible', row.status]);
+    const worksheet = XLSX.utils.aoa_to_sheet([
+      ['Kristu Jayanti University (KJU), Bengaluru — Youth Red Cross'],
+      ['Semester-wise Credit Eligibility Report'],
+      [`Semester: ${selectedSemester?.label ?? ''}`],
+      [`Academic batch: ${selectedBatch?.batch_code ?? 'All batches'}`],
+      [`Department: ${selectedDepartment?.name ?? 'All departments'}`],
+      [`Report generated: ${generated}`],
+      [],
+      ['Summary', 'Count'],
+      ['Total Volunteers', report.summary.total],
+      ['Eligible for Credits', report.summary.eligible],
+      ['Not Eligible', report.summary.notEligible],
+      ['Eligibility Percentage', `${report.summary.percentage}%`],
+      [],
+      columns,
+      ...rows,
+    ]);
+    worksheet['!cols'] = [{ wch: 9 }, { wch: 28 }, { wch: 22 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 22 }, { wch: 14 }];
+    worksheet['!autofilter'] = { ref: `A14:H${Math.max(14, 13 + rows.length)}` };
+    worksheet['!freeze'] = { xSplit: 0, ySplit: 14 };
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Semester Eligibility');
+    XLSX.writeFile(workbook, `yrc-semester-${selectedSemester?.semester_number ?? 'credit'}-eligibility.xlsx`);
+  };
+
+  const exportSemesterCsv = async () => {
+    if (!canExportReport) return;
+    const params = new URLSearchParams({ semesterId, format: 'csv' });
+    if (batchId) params.set('batchId', batchId);
+    if (departmentId) params.set('departmentId', departmentId);
+    if (search.trim()) params.set('search', search.trim());
+    const response = await apiRequest<Response>(`/eligibility/semester-report?${params.toString()}`, { raw: true });
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `yrc-semester-${reportOptions?.semesters.find((semester) => semester.id === semesterId)?.semester_number ?? 'credit'}-eligibility.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleSubmitCert = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -156,9 +273,94 @@ export function EligibilityPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Credit Eligibility & Certificate Verification"
-        subtitle="Real-time eligibility engine breakdown and ICRC certificate approval queue"
+        title="Semester-wise Credit Eligibility"
+        subtitle="Review semester-specific volunteer eligibility and verify submitted certificates"
       />
+
+      {canViewReport && (
+        <section className="space-y-4" aria-labelledby="semester-report-heading">
+          <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
+            <div>
+              <h2 id="semester-report-heading" className="text-lg font-display font-bold text-white">Semester-wise Credit Eligibility</h2>
+              <p className="text-xs text-zinc-400 mt-1">Historical semesters use their saved eligibility snapshot.</p>
+            </div>
+            {canExportReport && (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={exportSemesterExcel} disabled={!report || reportLoading} className={btnSecondaryCls}>
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-400" /> Download Excel
+                </button>
+                <button type="button" onClick={exportSemesterCsv} disabled={!report || reportLoading} className={btnSecondaryCls}>
+                  <Download className="w-4 h-4" /> Download CSV
+                </button>
+              </div>
+            )}
+          </div>
+
+          <GlassCard className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <label className="text-xs text-zinc-400">Semester
+              <select value={semesterId} onChange={(event) => { setSemesterId(event.target.value); setBatchId(''); }} className={`${inputCls} mt-1`}>
+                {(reportOptions?.semesters ?? []).map((semester) => <option key={semester.id} value={semester.id} className="bg-zinc-900">Semester {semester.semester_number} · {semester.label}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-zinc-400">Academic batch
+              <select value={batchId} onChange={(event) => setBatchId(event.target.value)} className={`${inputCls} mt-1`}>
+                <option value="" className="bg-zinc-900">All batches</option>
+                {(reportOptions?.batches ?? []).filter((batch) => semesterSlots.some((slot) => slot.batch_id === batch.id)).map((batch) => <option key={batch.id} value={batch.id} className="bg-zinc-900">{batch.batch_code} · {batch.name}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-zinc-400">Department
+              <select value={departmentId} onChange={(event) => setDepartmentId(event.target.value)} className={`${inputCls} mt-1`}>
+                <option value="" className="bg-zinc-900">All departments</option>
+                {(reportOptions?.departments ?? []).map((department) => <option key={department.id} value={department.id} className="bg-zinc-900">{department.name}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-zinc-400">Search volunteer
+              <span className="relative block mt-1">
+                <Search className="w-4 h-4 absolute left-3 top-3 text-zinc-500" />
+                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name or registration number" className={`${inputCls} pl-9`} />
+              </span>
+            </label>
+            <div className="sm:col-span-2 xl:col-span-4 flex justify-end">
+              <button type="button" onClick={resetReportFilters} className={btnSecondaryCls}><FilterX className="w-4 h-4" /> Reset filters</button>
+            </div>
+          </GlassCard>
+
+          {reportError && <div role="alert" className="rounded-xl bg-rose-500/15 border border-rose-500/30 p-3 text-sm text-rose-200">{reportError}</div>}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <StatTile label="Total Volunteers" value={report?.summary.total ?? '—'} icon={<Award className="w-5 h-5" />} accent="zinc" />
+            <StatTile label="Eligible for Credits" value={report?.summary.eligible ?? '—'} icon={<CheckCircle2 className="w-5 h-5" />} accent="emerald" />
+            <StatTile label="Not Eligible" value={report?.summary.notEligible ?? '—'} icon={<XCircle className="w-5 h-5" />} accent="crimson" />
+            <StatTile label="Eligibility Percentage" value={report ? `${report.summary.percentage}%` : '—'} icon={<Award className="w-5 h-5" />} accent="amber" />
+          </div>
+
+          <GlassCard className="overflow-hidden p-0">
+            <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+              <h3 className="font-display font-bold text-white">Volunteer Eligibility Records</h3>
+              {reportLoading && <span className="text-xs text-zinc-400" role="status">Loading records…</span>}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[950px] text-left text-xs">
+                <thead className="bg-white/[0.04] text-zinc-400 uppercase tracking-wider border-b border-white/10"><tr>
+                  {['Sl. No.', 'Volunteer Name', 'Registration Number', 'Department', 'Academic Batch', 'Semester', 'Credit Eligibility', 'Status'].map((heading) => <th key={heading} className="px-4 py-3">{heading}</th>)}
+                </tr></thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {!reportLoading && report?.rows.length === 0 ? <tr><td colSpan={8} className="px-4 py-10 text-center text-zinc-500">No volunteer eligibility records match these filters.</td></tr> : null}
+                  {(report?.rows ?? []).map((row) => <tr key={`${row.batch_semester_id}-${row.volunteer_id}`} className="hover:bg-white/[0.03]">
+                    <td className="px-4 py-3 text-zinc-400">{row.serial_number}</td>
+                    <td className="px-4 py-3 text-white font-medium">{row.volunteer_name}</td>
+                    <td className="px-4 py-3 font-mono text-amber-300">{row.registration_number}</td>
+                    <td className="px-4 py-3 text-zinc-300">{row.department}</td>
+                    <td className="px-4 py-3 text-zinc-300">{row.academic_batch}</td>
+                    <td className="px-4 py-3 text-zinc-300">{row.semester}</td>
+                    <td className="px-4 py-3"><StatusBadge status={row.eligibility} /></td>
+                    <td className="px-4 py-3"><StatusBadge status={row.status} /></td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>
+          </GlassCard>
+        </section>
+      )}
 
       {/* Certificate Verification Queue */}
       <GlassCard>

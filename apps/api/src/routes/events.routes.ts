@@ -104,12 +104,36 @@ eventsRouter.get(
       }
     }
 
+    let participantDepartmentScope: string | null = null;
+    if (!isSuperAdmin(user) && user.role !== ROLES.VOLUNTEER) {
+      if (user.departmentIds.length > 0) {
+        params.push(user.departmentIds);
+        participantDepartmentScope = `ANY($${params.length}::uuid[])`;
+      } else {
+        participantDepartmentScope = 'EMPTY';
+      }
+    }
+
+    const registeredDepartmentFilter = participantDepartmentScope === 'EMPTY'
+      ? 'AND FALSE'
+      : participantDepartmentScope
+        ? `AND epv.department_id = ${participantDepartmentScope}`
+        : '';
+    const attendanceDepartmentFilter = participantDepartmentScope === 'EMPTY'
+      ? 'AND FALSE'
+      : participantDepartmentScope
+        ? `AND arv.department_id = ${participantDepartmentScope}`
+        : '';
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
     const eventsRes = await req.db.query(
       `SELECT e.*, ec.name AS category_name, ec.slug AS category_slug,
               d.name AS owner_department_name,
-              COUNT(DISTINCT ep.id) FILTER (WHERE ep.registration_status = 'REGISTERED')::int AS registered_count,
-              COUNT(DISTINCT ar.id) FILTER (WHERE ar.status IN ('PRESENT', 'EXCUSED'))::int AS attendance_count,
+              COUNT(DISTINCT ep.id) FILTER (
+                WHERE ep.registration_status = 'REGISTERED' ${registeredDepartmentFilter}
+              )::int AS registered_count,
+              COUNT(DISTINCT ar.id) FILTER (
+                WHERE ar.status IN ('PRESENT', 'EXCUSED') ${attendanceDepartmentFilter}
+              )::int AS attendance_count,
               COALESCE(
                 JSON_AGG(
                   DISTINCT JSONB_BUILD_OBJECT(
@@ -128,7 +152,9 @@ eventsRouter.get(
        JOIN event_categories ec ON ec.id = e.category_id
        LEFT JOIN departments d ON d.id = e.department_id
        LEFT JOIN event_participants ep ON ep.event_id = e.id
+       LEFT JOIN volunteers epv ON epv.id = ep.volunteer_id
        LEFT JOIN attendance_records ar ON ar.event_id = e.id
+       LEFT JOIN volunteers arv ON arv.id = ar.volunteer_id
        LEFT JOIN event_batch_semesters ebs ON ebs.event_id = e.id
        LEFT JOIN academic_batches ab ON ab.id = ebs.batch_id
        LEFT JOIN semesters s ON s.id = ebs.semester_id
@@ -250,6 +276,33 @@ eventsRouter.get(
     const event = evRes.rows[0];
     if (!event) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
 
+    const user = req.authUser!;
+    if (!isSuperAdmin(user) && user.role !== ROLES.VOLUNTEER && event.department_id !== null) {
+      const eventDepartments = await req.db.query<{ department_id: string }>(
+        `SELECT department_id FROM event_departments WHERE event_id = $1`,
+        [eventId],
+      );
+      const eventDepartmentIds = new Set(eventDepartments.rows.map((row) => row.department_id));
+      eventDepartmentIds.add(event.department_id);
+      if (!user.departmentIds.some((departmentId) => eventDepartmentIds.has(departmentId))) {
+        throw new AppError(403, 'DEPARTMENT_ISOLATION_VIOLATION', 'Access denied: event belongs to another department.');
+      }
+    }
+
+    const attendanceScopeParams: unknown[] = [eventId];
+    let attendanceScope = '';
+    if (!isSuperAdmin(user) && user.role !== ROLES.VOLUNTEER) {
+      if (user.departmentIds.length > 0) {
+        attendanceScopeParams.push(user.departmentIds);
+        attendanceScope = `AND EXISTS (
+          SELECT 1 FROM volunteers v
+          WHERE v.id = ar.volunteer_id AND v.department_id = ANY($2::uuid[])
+        )`;
+      } else {
+        attendanceScope = 'AND FALSE';
+      }
+    }
+
     const [mappings, departments, coordinators, participants, docs, attendanceSummary] = await Promise.all([
       req.db.query(
         `SELECT ebs.id, ebs.batch_id, ebs.semester_id, ebs.batch_semester_id,
@@ -293,17 +346,17 @@ eventsRouter.get(
         `SELECT COUNT(*) FILTER (WHERE status IN ('PRESENT', 'EXCUSED'))::int AS present_count,
                 COUNT(*) FILTER (WHERE method = 'QR' AND status = 'PRESENT')::int AS qr_count,
                 COUNT(*) FILTER (WHERE method = 'MANUAL' AND status IN ('PRESENT', 'EXCUSED'))::int AS manual_count
-         FROM attendance_records WHERE event_id = $1`,
-        [eventId],
+         FROM attendance_records ar WHERE ar.event_id = $1 ${attendanceScope}`,
+        attendanceScopeParams,
       ),
     ]);
 
     const scopedParticipants =
-      isSuperAdmin(req.authUser!) || req.authUser!.role === ROLES.VOLUNTEER
-        ? req.authUser!.role === ROLES.VOLUNTEER
-          ? participants.rows.filter((p) => p.volunteer_id === req.authUser!.volunteerId)
+      isSuperAdmin(user) || user.role === ROLES.VOLUNTEER
+        ? user.role === ROLES.VOLUNTEER
+          ? participants.rows.filter((p) => p.volunteer_id === user.volunteerId)
           : participants.rows
-        : participants.rows.filter((p) => req.authUser!.departmentIds.includes(p.department_id));
+        : participants.rows.filter((p) => user.departmentIds.includes(p.department_id));
 
     res.json({
       success: true,

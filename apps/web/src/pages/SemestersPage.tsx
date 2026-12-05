@@ -192,16 +192,14 @@ export function SemestersPage() {
                           )}
                           {canManageBatches && (
                             <>
-                              {bs.status === 'UPCOMING' && !bs.is_current && (
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteTarget({ batch: b, semester: bs })}
-                                  className={`${btnSecondaryCls} py-1 px-2.5 text-xs text-rose-300`}
-                                  title="Delete this upcoming semester slot if it has no retained records"
-                                >
-                                  <Trash2 className="h-3 w-3" /> Delete
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget({ batch: b, semester: bs })}
+                                className={`${btnSecondaryCls} py-1 px-2.5 text-xs text-rose-300`}
+                                title="Delete this semester slot if it has no retained records"
+                              >
+                                <Trash2 className="h-3 w-3" /> Delete
+                              </button>
                             </>
                           )}
                         </div>
@@ -284,16 +282,16 @@ export function SemestersPage() {
         )}
       </Modal>
 
-      <Modal open={Boolean(deleteTarget)} onClose={() => !savingSlot && setDeleteTarget(null)} title="Delete Upcoming Semester Slot">
+      <Modal open={Boolean(deleteTarget)} onClose={() => !savingSlot && setDeleteTarget(null)} title="Delete Semester Slot">
         {deleteTarget && (
           <div className="space-y-4">
             <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-100">
-              Delete {deleteTarget.semester.semester_label} ({deleteTarget.semester.academic_year}) from {deleteTarget.batch.name}? This only works when the upcoming slot has no retained records. Existing records are protected.
+              Delete {deleteTarget.semester.semester_label} ({deleteTarget.semester.academic_year}) from {deleteTarget.batch.name}? Active and completed slots can be removed when they have no retained records. Existing records are protected and will never be cascade-deleted.
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" disabled={savingSlot} onClick={() => setDeleteTarget(null)} className={btnSecondaryCls}>Cancel</button>
               <button type="button" disabled={savingSlot} onClick={() => void handleDeleteSlot()} className="inline-flex items-center gap-2 rounded-xl bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-600 disabled:opacity-50">
-                <Trash2 className="h-4 w-4" /> {savingSlot ? 'Deleting…' : 'Delete Semester Slot'}
+                <Trash2 className="h-4 w-4" /> {savingSlot ? 'Deleting…' : 'Permanently Delete Semester Slot'}
               </button>
             </div>
           </div>

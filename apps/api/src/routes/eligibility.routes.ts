@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { PERMISSIONS, ROLES, creditRequirementSchema } from '@yrc/shared';
 import {
+  assertDepartmentAccess,
   isSuperAdmin,
   requireAuth,
   requirePermission,
@@ -17,6 +18,165 @@ import { AppError, asyncHandler } from '../utils/errors.js';
 export const eligibilityRouter = Router();
 
 eligibilityRouter.use(requireAuth);
+
+// Semester-wise administrative report. All data is keyed by batch_semester_id so
+// activities and configured rules from another semester can never be included.
+eligibilityRouter.get(
+  '/semester-report/options',
+  requirePermission(PERMISSIONS.ELIGIBILITY_VIEW_BREAKDOWN),
+  asyncHandler(async (req, res) => {
+    const user = req.authUser!;
+    const scope = isSuperAdmin(user) ? null : user.departmentIds;
+    const batches = await req.db.query(
+      `SELECT DISTINCT ab.id, ab.batch_code, ab.name
+       FROM batch_semesters bs
+       JOIN academic_batches ab ON ab.id = bs.batch_id
+       JOIN academic_enrollments ae ON ae.batch_semester_id = bs.id
+       JOIN volunteers v ON v.id = ae.volunteer_id
+       WHERE ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
+       ORDER BY ab.batch_code DESC`,
+      [scope],
+    );
+    const semesters = await req.db.query(
+      `SELECT DISTINCT s.id, s.label, s.semester_number
+       FROM batch_semesters bs
+       JOIN semesters s ON s.id = bs.semester_id
+       JOIN academic_enrollments ae ON ae.batch_semester_id = bs.id
+       JOIN volunteers v ON v.id = ae.volunteer_id
+       WHERE ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
+       ORDER BY s.semester_number`,
+      [scope],
+    );
+    const departments = await req.db.query(
+      `SELECT id, name, code FROM departments
+       WHERE ($1::uuid[] IS NULL OR id = ANY($1::uuid[])) AND status = 'ACTIVE'
+       ORDER BY name`,
+      [scope],
+    );
+    const slots = await req.db.query(
+      `SELECT bs.id AS batch_semester_id, bs.batch_id, bs.semester_id,
+              bs.academic_year, bs.is_current, bs.status AS semester_status,
+              ab.batch_code, s.label AS semester_label, s.semester_number
+       FROM batch_semesters bs
+       JOIN academic_batches ab ON ab.id = bs.batch_id
+       JOIN semesters s ON s.id = bs.semester_id
+       WHERE EXISTS (
+         SELECT 1 FROM academic_enrollments ae JOIN volunteers v ON v.id = ae.volunteer_id
+         WHERE ae.batch_semester_id = bs.id
+           AND ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
+       )
+       ORDER BY s.semester_number, ab.batch_code`,
+      [scope],
+    );
+    res.json({ success: true, data: { batches: batches.rows, semesters: semesters.rows, departments: departments.rows, slots: slots.rows } });
+  }),
+);
+
+eligibilityRouter.get(
+  '/semester-report',
+  requirePermission(PERMISSIONS.ELIGIBILITY_VIEW_BREAKDOWN),
+  asyncHandler(async (req, res) => {
+    const user = req.authUser!;
+    const semesterId = z.string().uuid().parse(req.query.semesterId);
+    const batchId = req.query.batchId ? z.string().uuid().parse(req.query.batchId) : undefined;
+    const departmentId = req.query.departmentId ? z.string().uuid().parse(req.query.departmentId) : undefined;
+    const search = String(req.query.search ?? '').trim().slice(0, 120);
+    const format = String(req.query.format ?? 'json').toLowerCase();
+    if (!['json', 'csv'].includes(format)) throw new AppError(400, 'INVALID_FORMAT', 'Format must be json or csv.');
+    if (departmentId) assertDepartmentAccess(user, departmentId);
+    if (format === 'csv' && !isSuperAdmin(user) &&
+        !user.permissions.includes(PERMISSIONS.REPORTS_EXPORT_DEPARTMENT) &&
+        !user.permissions.includes(PERMISSIONS.REPORTS_EXPORT_UNIVERSITY)) {
+      throw new AppError(403, 'FORBIDDEN', 'You do not have permission to export reports.');
+    }
+
+    const scopedDepartmentIds = isSuperAdmin(user)
+      ? departmentId ? [departmentId] : null
+      : departmentId ? [departmentId] : user.departmentIds;
+    if (!isSuperAdmin(user) && scopedDepartmentIds && scopedDepartmentIds.length === 0) {
+      return res.json({ success: true, data: { rows: [], summary: { total: 0, eligible: 0, notEligible: 0, percentage: 0 } } });
+    }
+    const params: unknown[] = [semesterId, scopedDepartmentIds, batchId ?? null, search ? `%${search}%` : null];
+    const fetchRows = () => req.db.query<any>(
+      `SELECT ae.volunteer_id, ae.batch_semester_id, v.full_name, v.registration_number,
+              v.account_status, d.id AS department_id, d.name AS department_name,
+              ab.id AS batch_id, ab.batch_code, bs.academic_year,
+              s.id AS semester_id, s.label AS semester_label, s.semester_number,
+              er.id AS eligibility_record_id, er.status AS eligibility_status,
+              er.activities_completed, er.activities_required, er.certificate_completed,
+              er.calculated_at, er.is_snapshot
+       FROM academic_enrollments ae
+       JOIN batch_semesters bs ON bs.id = ae.batch_semester_id
+       JOIN semesters s ON s.id = bs.semester_id
+       JOIN academic_batches ab ON ab.id = bs.batch_id
+       JOIN volunteers v ON v.id = ae.volunteer_id
+       JOIN departments d ON d.id = v.department_id
+       LEFT JOIN LATERAL (
+         SELECT candidate.* FROM eligibility_records candidate
+         WHERE candidate.volunteer_id = ae.volunteer_id
+           AND candidate.batch_semester_id = ae.batch_semester_id
+         ORDER BY CASE WHEN bs.is_current THEN candidate.is_snapshot ELSE NOT candidate.is_snapshot END,
+                  candidate.calculated_at DESC
+         LIMIT 1
+       ) er ON TRUE
+       WHERE bs.semester_id = $1
+         AND ($2::uuid[] IS NULL OR v.department_id = ANY($2::uuid[]))
+         AND ($3::uuid IS NULL OR bs.batch_id = $3::uuid)
+         AND ($4::text IS NULL OR v.full_name ILIKE $4 OR v.registration_number ILIKE $4)
+       ORDER BY ab.batch_code, d.name, v.full_name`,
+      params,
+    );
+    let result = await fetchRows();
+    // Legacy/enrolled rows without a stored result are initialized through the same
+    // semester-scoped eligibility service used by attendance and rule changes.
+    for (const row of result.rows) {
+      if (!row.eligibility_record_id) {
+        await recalculateVolunteerEligibility(req.db, row.volunteer_id, row.batch_semester_id);
+      }
+    }
+    if (result.rows.some((row: any) => !row.eligibility_record_id)) result = await fetchRows();
+
+    const rows = result.rows.map((row: any, index: number) => ({
+      serial_number: index + 1,
+      volunteer_name: row.full_name,
+      registration_number: row.registration_number,
+      department: row.department_name,
+      department_id: row.department_id,
+      academic_batch: row.batch_code,
+      academic_year: row.academic_year,
+      semester: row.semester_label,
+      semester_id: row.semester_id,
+      batch_semester_id: row.batch_semester_id,
+      eligibility: row.eligibility_status ?? 'NOT_ELIGIBLE',
+      status: row.account_status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
+      activities_completed: row.activities_completed ?? 0,
+      activities_required: row.activities_required ?? 0,
+      certificate_completed: Boolean(row.certificate_completed),
+      is_snapshot: Boolean(row.is_snapshot),
+      calculated_at: row.calculated_at,
+    }));
+    const eligible = rows.filter((row) => row.eligibility === 'ELIGIBLE').length;
+    const summary = { total: rows.length, eligible, notEligible: rows.length - eligible, percentage: rows.length ? Math.round((eligible / rows.length) * 1000) / 10 : 0 };
+
+    if (format === 'csv') {
+      const columns: Array<[string, keyof (typeof rows)[number]]> = [
+        ['Sl. No.', 'serial_number'], ['Volunteer Name', 'volunteer_name'],
+        ['Registration Number', 'registration_number'], ['Department', 'department'],
+        ['Academic Batch', 'academic_batch'], ['Semester', 'semester'],
+        ['Credit Eligibility', 'eligibility'], ['Status', 'status'],
+      ];
+      const csvCell = (value: unknown) => {
+        const text = String(value ?? '');
+        return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      };
+      const content = [columns.map(([heading]) => csvCell(heading)).join(','), ...rows.map((row) => columns.map(([, field]) => csvCell(row[field])).join(','))].join('\r\n');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="yrc-semester-eligibility.csv"');
+      return res.send(`\uFEFF${content}`);
+    }
+    res.json({ success: true, data: { rows, summary } });
+  }),
+);
 
 // Volunteer-facing endpoint: strictly returns ELIGIBLE or NOT_ELIGIBLE (no complex rule breakdown exposed per spec)
 eligibilityRouter.get(
