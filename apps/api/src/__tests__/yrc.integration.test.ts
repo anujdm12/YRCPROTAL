@@ -817,6 +817,58 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     });
   });
 
+  it('8d. Semester status changes require batch permission and preserve the active progression guard', async () => {
+    const batchRes = await client.get('/api/v1/batches', superAdminToken);
+    const semesterDefinitions = batchRes.body.data.semesterDefinitions;
+    const upcomingSemesterId = semesterDefinitions.find(
+      (semester: { semester_number: number }) => semester.semester_number === 5,
+    ).id;
+    const currentSemesterId = semesterDefinitions.find(
+      (semester: { semester_number: number }) => semester.semester_number === 2,
+    ).id;
+
+    const unauthorized = await client.patch(
+      `/api/v1/batches/${batch2027Id}/semesters/${upcomingSemesterId}/status`,
+      { status: 'COMPLETED' },
+    );
+    expect(unauthorized.status).toBe(401);
+
+    const forbidden = await client.patch(
+      `/api/v1/batches/${batch2027Id}/semesters/${upcomingSemesterId}/status`,
+      { status: 'COMPLETED' },
+      csAdminToken,
+    );
+    expect(forbidden.status).toBe(403);
+
+    const completed = await client.patch(
+      `/api/v1/batches/${batch2027Id}/semesters/${upcomingSemesterId}/status`,
+      { status: 'COMPLETED' },
+      superAdminToken,
+    );
+    expect(completed.status).toBe(200);
+
+    const currentChange = await client.patch(
+      `/api/v1/batches/${batch2027Id}/semesters/${currentSemesterId}/status`,
+      { status: 'COMPLETED' },
+      superAdminToken,
+    );
+    expect(currentChange.status).toBe(409);
+
+    const upcoming = await client.patch(
+      `/api/v1/batches/${batch2027Id}/semesters/${upcomingSemesterId}/status`,
+      { status: 'UPCOMING' },
+      superAdminToken,
+    );
+    expect(upcoming.status).toBe(200);
+    const savedStatus = await db.query<{ status: string; is_current: boolean }>(
+      `SELECT bs.status, bs.is_current FROM batch_semesters bs
+       JOIN semesters s ON s.id = bs.semester_id
+       WHERE bs.batch_id = $1 AND s.semester_number = 5`,
+      [batch2027Id],
+    );
+    expect(savedStatus.rows[0]).toMatchObject({ status: 'UPCOMING', is_current: false });
+  });
+
   it('8b. Empty semester slots and history-free volunteer profiles can be removed safely', async () => {
     const newBatch = await client.post('/api/v1/batches', {
       batchCode: `2099-${Date.now()}`,

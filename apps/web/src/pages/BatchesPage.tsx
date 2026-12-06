@@ -99,6 +99,20 @@ export function BatchesPage() {
     }
   };
 
+  const handleSemesterStatusChange = async (batch: any, semester: any, status: string) => {
+    setError(null);
+    try {
+      if (status === 'ACTIVE') {
+        await api.post(`/batches/${batch.id}/advance-semester`, { targetSemesterId: semester.semester_id });
+      } else {
+        await api.patch(`/batches/${batch.id}/semesters/${semester.semester_id}/status`, { status });
+      }
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to update semester status.');
+    }
+  };
+
   const openScheduleEditor = (batch: any, semester: any) => {
     if (scheduleSavesInProgress.current.has(semester.id)) return;
     scheduleEditorGeneration.current += 1;
@@ -282,7 +296,18 @@ export function BatchesPage() {
                           <Pencil className="h-3 w-3" />
                         </button>
                       )}
-                      <StatusBadge status={bs.is_current ? 'ACTIVE' : bs.status} />
+                      {canManage ? (
+                        <select
+                          value={bs.is_current ? 'ACTIVE' : bs.status}
+                          onChange={(event) => void handleSemesterStatusChange(b, bs, event.target.value)}
+                          className="rounded-md border border-white/10 bg-zinc-900 px-1.5 py-1 text-[10px] text-zinc-200"
+                          aria-label={`Set ${bs.semester_label} status for ${b.name}`}
+                        >
+                          <option value="UPCOMING">Upcoming</option>
+                          <option value="ACTIVE">Active</option>
+                          <option value="COMPLETED">Completed</option>
+                        </select>
+                      ) : <StatusBadge status={bs.is_current ? 'ACTIVE' : bs.status} />}
                     </div>
                   </div>
                   <p className="text-zinc-400 font-mono text-[11px] mt-1">{bs.academic_year}</p>
@@ -322,13 +347,17 @@ export function BatchesPage() {
             </div>
             <div>
               <label className="block text-xs text-zinc-300 mb-1">Total Semesters</label>
-              <input type="number" min={1} max={8} value={form.totalSemesters} onChange={(e) => setForm({ ...form, totalSemesters: Number(e.target.value) })} className={inputCls} />
+              <input type="number" min={1} max={8} value={form.totalSemesters} onChange={(e) => {
+                const totalSemesters = Number(e.target.value);
+                setForm({ ...form, totalSemesters, initialSemesterNumber: Math.min(form.initialSemesterNumber, totalSemesters) });
+              }} className={inputCls} />
             </div>
             <div>
               <label className="block text-xs text-zinc-300 mb-1">Initial Active Semester</label>
-              <select value={form.initialSemesterNumber} onChange={(e) => setForm({ ...form, initialSemesterNumber: Number(e.target.value) })} className={inputCls}>
-                {semDefs.slice(0, form.totalSemesters).map((s) => (
-                  <option key={s.id} value={s.semester_number} className="bg-zinc-900">{s.label}</option>
+              <select required value={form.initialSemesterNumber} onChange={(e) => setForm({ ...form, initialSemesterNumber: Number(e.target.value) })} className={inputCls} disabled={!semDefs.length}>
+                {!semDefs.length && <option value={form.initialSemesterNumber}>{error ? 'Semester definitions unavailable' : 'Loading semesters…'}</option>}
+                {semDefs.filter((s) => s.semester_number <= form.totalSemesters).map((s) => (
+                  <option key={s.id} value={s.semester_number} className="bg-zinc-900">{s.label ?? `Semester ${s.semester_number}`}</option>
                 ))}
               </select>
             </div>

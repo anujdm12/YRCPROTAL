@@ -368,6 +368,37 @@ batchesRouter.delete(
 );
 
 // Progress a batch to a target semester independently (snapshots closing semester eligibility & creates historical enrollment records)
+batchesRouter.patch(
+  '/:id/semesters/:semesterId/status',
+  requirePermission(PERMISSIONS.BATCHES_MANAGE),
+  asyncHandler(async (req, res) => {
+    const batchId = z.string().uuid().parse(req.params.id);
+    const semesterId = z.string().uuid().parse(req.params.semesterId);
+    const { status } = z.object({ status: z.enum(['UPCOMING', 'COMPLETED']) }).parse(req.body);
+    await req.db.withTransaction(async (tx) => {
+      await tx.query('SELECT id FROM academic_batches WHERE id = $1 FOR UPDATE', [batchId]);
+      const slot = await tx.query<{ id: string; is_current: boolean; semester_number: number }>(
+        `SELECT bs.id, bs.is_current, s.semester_number
+         FROM batch_semesters bs JOIN semesters s ON s.id = bs.semester_id
+         WHERE bs.batch_id = $1 AND bs.semester_id = $2 FOR UPDATE OF bs`,
+        [batchId, semesterId],
+      );
+      if (!slot.rows[0]) throw new AppError(404, 'BATCH_SEMESTER_NOT_FOUND', 'Semester slot not found for this batch.');
+      if (slot.rows[0].is_current) throw new AppError(409, 'ACTIVE_SEMESTER_REQUIRES_PROGRESSION', 'Use semester progression to change the active semester.');
+      await tx.query('UPDATE batch_semesters SET status = $1, updated_at = NOW() WHERE id = $2', [status, slot.rows[0].id]);
+      await recordAuditLog(tx, {
+        actorUserId: req.authUser!.id,
+        action: 'BATCH_SEMESTER_STATUS_CHANGED',
+        entityType: 'batch_semester',
+        entityId: slot.rows[0].id,
+        metadata: { batchId, semesterNumber: slot.rows[0].semester_number, status },
+        req,
+      });
+    });
+    res.json({ success: true, message: 'Semester status updated.' });
+  }),
+);
+
 batchesRouter.post(
   '/:id/advance-semester',
   requirePermission(PERMISSIONS.BATCHES_MANAGE),
