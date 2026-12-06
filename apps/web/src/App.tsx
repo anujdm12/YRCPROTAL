@@ -133,9 +133,9 @@ export function App() {
                 </ProtectedRoute>
               }
             />
-            <Route path="academic" element={<ProtectedRoute requiredPermission={[PERMISSIONS.BATCHES_MANAGE, PERMISSIONS.VOLUNTEERS_VIEW_ALL, PERMISSIONS.VOLUNTEERS_VIEW_DEPT, PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES]}><BatchesPage /></ProtectedRoute>} />
-            <Route path="batches" element={<Navigate to="/academic" replace />} />
-            <Route path="semesters" element={<Navigate to="/academic" replace />} />
+            <Route path="batches" element={<ProtectedRoute requiredPermission={[PERMISSIONS.BATCHES_MANAGE, PERMISSIONS.VOLUNTEERS_VIEW_ALL, PERMISSIONS.VOLUNTEERS_VIEW_DEPT, PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES]}><BatchesPage /></ProtectedRoute>} />
+            <Route path="academic" element={<Navigate to="/batches" replace />} />
+            <Route path="semesters" element={<Navigate to="/batches" replace />} />
             <Route path="events" element={<EventsPage />} />
             <Route path="events/:id" element={<EventDetailsPage />} />
             <Route path="attendance" element={<AttendancePage />} />

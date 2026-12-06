@@ -8,15 +8,34 @@ import {
   requireAuth,
   requirePermission,
 } from '../middleware/auth.js';
-import { snapshotBatchSemesterEligibility } from '../services/eligibility.service.js';
 import {
   recalculateVolunteerEligibility,
-  snapshotVolunteerSemesterEligibilityIfMissing,
+  snapshotBatchSemesterEligibility,
 } from '../services/eligibility.service.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { AppError, asyncHandler } from '../utils/errors.js';
 
 export const batchesRouter = Router();
+
+async function assertBatchDepartmentScope(req: Request, batchId: string) {
+  const user = req.authUser!;
+  if (isSuperAdmin(user)) return;
+  const scope = user.departmentIds;
+  const result = await req.db.query<{ total: number; in_scope: number; created_by: string }>(
+    `SELECT COUNT(v.id)::int AS total,
+            COUNT(v.id) FILTER (WHERE v.department_id = ANY($2::uuid[]))::int AS in_scope,
+            ab.created_by
+     FROM academic_batches ab LEFT JOIN volunteers v ON v.batch_id = ab.id
+     WHERE ab.id = $1 GROUP BY ab.id`,
+    [batchId, scope],
+  );
+  const batch = result.rows[0];
+  if (!batch) throw new AppError(404, 'BATCH_NOT_FOUND', 'Academic batch not found.');
+  if (Number(batch.total) === 0 && batch.created_by === user.id) return;
+  if (Number(batch.in_scope) === 0 || Number(batch.total) !== Number(batch.in_scope)) {
+    throw new AppError(403, 'DEPARTMENT_ISOLATION_VIOLATION', 'This batch includes students outside your authorized department scope.');
+  }
+}
 
 async function changeBatchSemester(
   req: Request,
@@ -71,44 +90,6 @@ async function changeBatchSemester(
         current.id,
         `${action === 'ADVANCE' ? 'Semester progression' : 'Direct semester change'} to semester ${target.semester_number}`,
       );
-      await tx.query(
-        `UPDATE academic_enrollments SET status = 'COMPLETED', completed_at = NOW()
-         WHERE batch_semester_id = $1 AND status = 'ENROLLED'`,
-        [current.id],
-      );
-    }
-
-    // A direct forward jump closes skipped semesters using current source data,
-    // while preserving any prior snapshots already recorded for those terms.
-    if (current && target.semester_number > current.semester_number + 1) {
-      const skippedSlots = await tx.query<{ id: string; semester_number: number }>(
-        `SELECT bs.id, s.semester_number
-         FROM batch_semesters bs JOIN semesters s ON s.id = bs.semester_id
-         WHERE bs.batch_id = $1 AND s.semester_number > $2 AND s.semester_number < $3
-         ORDER BY s.semester_number`,
-        [batchId, current.semester_number, target.semester_number],
-      );
-      const students = await tx.query<{ id: string }>(
-        'SELECT id FROM volunteers WHERE batch_id = $1',
-        [batchId],
-      );
-      for (const slot of skippedSlots.rows) {
-        for (const student of students.rows) {
-          await tx.query(
-            `INSERT INTO academic_enrollments (volunteer_id, batch_id, semester_id, batch_semester_id, status, completed_at)
-             SELECT $1, $2, bs.semester_id, bs.id, 'COMPLETED', NOW()
-             FROM batch_semesters bs WHERE bs.id = $3
-             ON CONFLICT (volunteer_id, batch_semester_id) DO NOTHING`,
-            [student.id, batchId, slot.id],
-          );
-          if (await snapshotVolunteerSemesterEligibilityIfMissing(
-            tx,
-            student.id,
-            slot.id,
-            `Direct semester change skipped semester ${slot.semester_number}`,
-          )) snapshotted++;
-        }
-      }
     }
 
     await tx.query(`UPDATE batch_semesters SET is_current = FALSE WHERE batch_id = $1 AND is_current = TRUE`, [batchId]);
@@ -125,16 +106,17 @@ async function changeBatchSemester(
     );
 
     await tx.query(
-      `UPDATE academic_enrollments SET status = 'COMPLETED', completed_at = COALESCE(completed_at, NOW())
+      `UPDATE academic_enrollments
+       SET status = 'COMPLETED', completed_at = COALESCE(completed_at, NOW())
        WHERE batch_id = $1 AND status = 'ENROLLED' AND batch_semester_id <> $2`,
       [batchId, target.id],
     );
-    const students = await tx.query<{ id: string; account_status: string }>(
+    const updatedStudents = await tx.query<{ id: string; account_status: string }>(
       `UPDATE volunteers SET current_semester_id = $1, updated_at = NOW()
        WHERE batch_id = $2 RETURNING id, account_status`,
       [target.semester_id, batchId],
     );
-    for (const student of students.rows) {
+    for (const student of updatedStudents.rows) {
       if (student.account_status === 'ACTIVE') {
         await tx.query(
           `INSERT INTO academic_enrollments (volunteer_id, batch_id, semester_id, batch_semester_id, status)
@@ -150,6 +132,44 @@ async function changeBatchSemester(
     if (batch.status === 'UPCOMING') {
       await tx.query(`UPDATE academic_batches SET status = 'ACTIVE', updated_at = NOW() WHERE id = $1`, [batchId]);
     }
+
+    // Refresh live ODD / EVEN / ALL eligibility from the new current semester.
+    // event_participants.batch_semester_id remains the immutable participation snapshot.
+    await tx.query(
+      `DELETE FROM event_batch_semesters ebs USING events e
+       WHERE ebs.event_id = e.id AND ebs.batch_id = $1
+         AND e.semester_applicability IN ('ODD', 'EVEN', 'ALL')
+         AND e.status IN ('DRAFT', 'PUBLISHED')`,
+      [batchId],
+    );
+    await tx.query(
+      `INSERT INTO event_batch_semesters (event_id, batch_id, semester_id, batch_semester_id)
+       SELECT e.id, $1, target.semester_id, target.id
+       FROM events e
+       JOIN batch_semesters target ON target.batch_id = $1 AND target.is_current = TRUE
+       JOIN semesters s ON s.id = target.semester_id
+       WHERE e.status IN ('DRAFT', 'PUBLISHED')
+         AND (e.semester_applicability = 'ALL'
+          OR (e.semester_applicability = 'ODD' AND s.semester_number IN (1, 3, 5))
+          OR (e.semester_applicability = 'EVEN' AND s.semester_number IN (2, 4, 6))
+         )
+         AND (
+           (e.department_id IS NULL AND NOT EXISTS (
+             SELECT 1 FROM event_departments ed WHERE ed.event_id = e.id
+           ))
+           OR EXISTS (
+             SELECT 1 FROM volunteers v
+             WHERE v.batch_id = $1
+               AND (v.department_id = e.department_id OR EXISTS (
+                 SELECT 1 FROM event_departments ed
+                 WHERE ed.event_id = e.id AND ed.department_id = v.department_id
+               ))
+           )
+         )
+       ON CONFLICT (event_id, batch_id) DO UPDATE
+       SET semester_id = EXCLUDED.semester_id, batch_semester_id = EXCLUDED.batch_semester_id`,
+      [batchId],
+    );
     await recordAuditLog(tx, {
       actorUserId: req.authUser!.id,
       action: action === 'ADVANCE' ? 'BATCH_SEMESTER_ADVANCED' : 'BATCH_SEMESTER_SET',
@@ -159,11 +179,11 @@ async function changeBatchSemester(
         previousSemesterNumber: current?.semester_number ?? null,
         newSemesterNumber: target.semester_number,
         snapshottedCount: snapshotted,
-        studentsProgressed: students.rows.length,
+        studentsProgressed: updatedStudents.rows.length,
       },
       req,
     });
-    return { snapshotted, studentsProgressed: students.rows.length, currentSemester: target.semester_number };
+    return { snapshotted, studentsProgressed: updatedStudents.rows.length, currentSemester: target.semester_number };
   });
 }
 
@@ -197,12 +217,12 @@ batchesRouter.get(
          FROM academic_batches ab
          LEFT JOIN volunteers v ON v.batch_id = ab.id
            AND ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
-         WHERE $1::uuid[] IS NULL OR $2::boolean OR EXISTS (
+        WHERE $1::uuid[] IS NULL OR EXISTS (
            SELECT 1 FROM volunteers scoped WHERE scoped.batch_id = ab.id AND scoped.department_id = ANY($1::uuid[])
-         )
+         ) OR ($2::boolean AND ab.created_by = $3::uuid)
          GROUP BY ab.id
          ORDER BY ab.start_year DESC, ab.batch_code DESC`,
-        [departmentScope, canManageBatches],
+        [departmentScope, canManageBatches, user.id],
       ),
       req.db.query(`SELECT * FROM semesters WHERE semester_number BETWEEN 1 AND 6 ORDER BY semester_number ASC`),
       req.db.query(
@@ -258,10 +278,18 @@ batchesRouter.post(
     }
 
     const batchId = await req.db.withTransaction(async (tx) => {
+      // Older installations may not have applied the six-semester data migration yet.
+      // Ensure the shared definitions exist before creating this batch's six slots.
+      await tx.query(
+        `INSERT INTO semesters (semester_number, label) VALUES
+           (1, '1st Semester'), (2, '2nd Semester'), (3, '3rd Semester'),
+           (4, '4th Semester'), (5, '5th Semester'), (6, '6th Semester')
+         ON CONFLICT DO NOTHING`,
+      );
       const sems = await tx.query<{ id: string; semester_number: number }>(
         `SELECT id, semester_number FROM semesters WHERE semester_number BETWEEN 1 AND 6 ORDER BY semester_number ASC`,
       );
-      if (sems.rows.length !== 6) throw new AppError(409, 'SEMESTER_DEFINITIONS_INCOMPLETE', 'All six semester definitions must exist before creating a batch.');
+      if (sems.rows.length !== 6) throw new AppError(409, 'SEMESTER_DEFINITIONS_INCOMPLETE', 'The six required semester definitions could not be prepared. Contact the system administrator.');
       if (!sems.rows.some((semester) => semester.semester_number === input.initialSemesterNumber)) {
         throw new AppError(
           400,
@@ -302,6 +330,34 @@ batchesRouter.post(
         );
       }
 
+      await tx.query(
+        `INSERT INTO event_batch_semesters (event_id, batch_id, semester_id, batch_semester_id)
+         SELECT e.id, $1, target.semester_id, target.id
+         FROM events e
+         JOIN batch_semesters target ON target.batch_id = $1 AND target.is_current = TRUE
+         JOIN semesters s ON s.id = target.semester_id
+         WHERE e.status IN ('DRAFT', 'PUBLISHED')
+           AND (e.semester_applicability = 'ALL'
+             OR (e.semester_applicability = 'ODD' AND s.semester_number IN (1, 3, 5))
+             OR (e.semester_applicability = 'EVEN' AND s.semester_number IN (2, 4, 6)))
+           AND (
+             (e.department_id IS NULL AND NOT EXISTS (
+               SELECT 1 FROM event_departments ed WHERE ed.event_id = e.id
+             ))
+             OR EXISTS (
+               SELECT 1 FROM volunteers v
+               WHERE v.batch_id = $1
+                 AND (v.department_id = e.department_id OR EXISTS (
+                   SELECT 1 FROM event_departments ed
+                   WHERE ed.event_id = e.id AND ed.department_id = v.department_id
+                 ))
+             )
+           )
+         ON CONFLICT (event_id, batch_id) DO UPDATE
+         SET semester_id = EXCLUDED.semester_id, batch_semester_id = EXCLUDED.batch_semester_id`,
+        [id],
+      );
+
       await recordAuditLog(tx, {
         actorUserId: req.authUser!.id,
         action: 'BATCH_CREATED',
@@ -324,6 +380,7 @@ batchesRouter.patch(
   requirePermission(PERMISSIONS.BATCHES_MANAGE),
   asyncHandler(async (req, res) => {
     const batchId = z.string().uuid().parse(req.params.id);
+    await assertBatchDepartmentScope(req, batchId);
     const input = z
       .object({
         name: z.string().trim().min(2).max(100).optional(),
@@ -527,6 +584,7 @@ batchesRouter.post(
   asyncHandler(async (req, res) => {
     const batchId = z.string().uuid().parse(req.params.id);
     const { semesterNumber } = z.object({ semesterNumber: z.number().int().min(1).max(6) }).parse(req.body);
+    await assertBatchDepartmentScope(req, batchId);
     const outcome = await changeBatchSemester(req, batchId, semesterNumber, 'SET');
     res.json({ success: true, data: outcome });
   }),

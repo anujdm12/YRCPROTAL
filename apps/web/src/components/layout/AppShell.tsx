@@ -94,8 +94,8 @@ export function AppShell() {
       show: true,
     },
     {
-      to: '/academic',
-      label: 'Academic Management',
+      to: '/batches',
+      label: 'Batch Management',
       icon: <Layers className="w-4 h-4" />,
       show: hasPermission(PERMISSIONS.BATCHES_MANAGE) || hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_ALL) || hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_DEPT) || hasPermission(PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES),
     },

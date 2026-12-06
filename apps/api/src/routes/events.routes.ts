@@ -597,8 +597,8 @@ eventsRouter.post(
         throw new AppError(403, 'ACCOUNT_INACTIVE', 'Volunteer account must be active.');
       }
 
-      const evRes = await tx.query<{ status: string; max_participants: number | null }>(
-        `SELECT status, max_participants FROM events WHERE id = $1`,
+      const evRes = await tx.query<{ status: string; max_participants: number | null; semester_applicability: string }>(
+        `SELECT status, max_participants, semester_applicability FROM events WHERE id = $1`,
         [eventId],
       );
       if (!evRes.rows[0] || evRes.rows[0].status !== 'PUBLISHED') {
@@ -611,14 +611,38 @@ eventsRouter.post(
       );
       let batchSemesterId = existingParticipant.rows[0]?.batch_semester_id ?? null;
       if (!batchSemesterId) {
-        const mappingCheck = await tx.query<{ batch_semester_id: string }>(
-          `SELECT batch_semester_id FROM event_batch_semesters WHERE event_id = $1 AND batch_id = $2`,
-          [eventId, vol.batch_id],
-        );
+        const isCustomApplicability = evRes.rows[0].semester_applicability === 'CUSTOM';
+        const mappingCheck = isCustomApplicability
+          ? await tx.query<{ batch_semester_id: string; semester_id: string }>(
+              `SELECT batch_semester_id, semester_id
+               FROM event_batch_semesters WHERE event_id = $1 AND batch_id = $2`,
+              [eventId, vol.batch_id],
+            )
+          : await tx.query<{ batch_semester_id: string; semester_id: string }>(
+              `SELECT bs.id AS batch_semester_id, bs.semester_id
+               FROM academic_batches ab
+               JOIN batch_semesters bs ON bs.batch_id = ab.id AND bs.is_current = TRUE
+               JOIN semesters s ON s.id = bs.semester_id
+               WHERE ab.id = $1 AND ab.status = 'ACTIVE'
+                 AND (($2::text = 'ALL' AND s.semester_number BETWEEN 1 AND 6)
+                   OR ($2::text = 'ODD' AND s.semester_number IN (1, 3, 5))
+                   OR ($2::text = 'EVEN' AND s.semester_number IN (2, 4, 6)))`,
+              [vol.batch_id, evRes.rows[0].semester_applicability],
+            );
         if (!mappingCheck.rows[0]) {
           throw new AppError(403, 'BATCH_INELIGIBLE', 'Your academic batch is not mapped for this event.');
         }
         batchSemesterId = mappingCheck.rows[0].batch_semester_id;
+        if (!isCustomApplicability) {
+          await tx.query(
+            `INSERT INTO event_batch_semesters (event_id, batch_id, semester_id, batch_semester_id)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (event_id, batch_id) DO UPDATE
+               SET semester_id = EXCLUDED.semester_id,
+                   batch_semester_id = EXCLUDED.batch_semester_id`,
+            [eventId, vol.batch_id, mappingCheck.rows[0].semester_id, batchSemesterId],
+          );
+        }
       }
 
       const deptRestriction = await tx.query(

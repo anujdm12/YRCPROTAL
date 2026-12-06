@@ -114,6 +114,12 @@ eligibilityRouter.get(
            WHERE historical.volunteer_id = v.id AND historical.batch_semester_id = bs.id
              AND historical.status IN ('ENROLLED', 'COMPLETED')
          )
+         OR EXISTS (
+           SELECT 1 FROM eligibility_records historical_snapshot
+           WHERE historical_snapshot.volunteer_id = v.id
+             AND historical_snapshot.batch_semester_id = bs.id
+             AND historical_snapshot.is_snapshot = TRUE
+         )
          OR (bs.is_current = TRUE AND v.batch_id = bs.batch_id)
        )
        JOIN departments d ON d.id = v.department_id

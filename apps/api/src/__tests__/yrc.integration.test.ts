@@ -322,12 +322,16 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect((await client.get('/api/v1/reports/volunteer-directory', sharedLeaderToken)).status).toBe(200);
     expect((await client.get(`/api/v1/reports/volunteer-directory?departmentId=${ca.id}`, sharedLeaderToken)).status).toBe(200);
 
-    const forbiddenBatch = await client.post(
-      '/api/v1/batches',
-      { batchCode: '2030', name: '2030', startYear: 2030, endYear: 2033 },
+    const universityBatches = await client.get('/api/v1/batches', superAdminToken);
+    const outOfScopeBatch = universityBatches.body.data.batches.find(
+      (batch: { batch_code: string }) => batch.batch_code === '2027',
+    );
+    const forbiddenSemesterChange = await client.post(
+      `/api/v1/batches/${outOfScopeBatch.id}/set-semester`,
+      { semesterNumber: 2 },
       csAdminToken,
     );
-    expect(forbiddenBatch.status).toBe(403);
+    expect(forbiddenSemesterChange.status).toBe(403);
   });
 
   it('4. Volunteer self-registration & cross-department data isolation', async () => {
@@ -703,7 +707,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
        WHERE ebs.event_id = $1 AND ebs.batch_id = $2`,
       [draftEvent.body.data.id, additionalBatchIds[0]],
     );
-    expect(republishedMappings.rows.map((row) => row.semester_number)).toEqual([1]);
+    expect(republishedMappings.rows.map((row) => row.semester_number)).toEqual([3]);
 
     const scan2026 = await client.post(
       '/api/v1/attendance/scan-qr',
@@ -858,6 +862,51 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(progRes.body.data.snapshotted).toBeGreaterThanOrEqual(1);
     const historicReport = await client.get(`/api/v1/eligibility/semester-report?semesterId=${sem3Id}&batchId=${batch2026Id}`, superAdminToken);
     expect(historicReport.status).toBe(200);
+    const snapshotOnlySuffix = String(Date.now());
+    const volunteerRole = await db.query<{ id: string }>(`SELECT id FROM roles WHERE code = 'VOLUNTEER'`);
+    const snapshotOnlyUser = await db.query<{ id: string }>(
+      `INSERT INTO users (email, password_hash, full_name, role_id)
+       VALUES ($1, 'test-hash', 'Snapshot-Only Volunteer', $2) RETURNING id`,
+      [`snapshot-only-${snapshotOnlySuffix}@example.test`, volunteerRole.rows[0].id],
+    );
+    const snapshotOnlyVolunteer = await db.query<{ id: string }>(
+      `INSERT INTO volunteers (
+         user_id, full_name, registration_number, department_id, course, batch_id,
+         current_semester_id, email, mobile_number, qr_token
+       ) VALUES ($1, 'Snapshot-Only Volunteer', $2, $3, 'BCA', $4, $5, $6, $7, $8)
+       RETURNING id`,
+      [
+        snapshotOnlyUser.rows[0].id, `99SNAP${snapshotOnlySuffix.slice(-5)}`, csDeptId,
+        batch2026Id, sem3Id, `snapshot-only-${snapshotOnlySuffix}@example.test`,
+        `90000${snapshotOnlySuffix.slice(-5)}`, `snapshot-only-qr-${snapshotOnlySuffix}`,
+      ],
+    );
+    const snapshotOnlySlot = await db.query<{ id: string }>(
+      `SELECT id FROM batch_semesters WHERE batch_id = $1 AND semester_id = $2`,
+      [batch2026Id, sem3Id],
+    );
+    await db.query(
+      `INSERT INTO eligibility_records (volunteer_id, batch_semester_id, status, is_snapshot, snapshot_reason)
+       VALUES ($1, $2, 'NOT_ELIGIBLE', TRUE, 'Snapshot-only report fixture')`,
+      [snapshotOnlyVolunteer.rows[0].id, snapshotOnlySlot.rows[0].id],
+    );
+    const snapshotOnlyEnrollment = await db.query(
+      `SELECT 1 FROM academic_enrollments WHERE volunteer_id = $1 AND batch_semester_id = $2`,
+      [snapshotOnlyVolunteer.rows[0].id, snapshotOnlySlot.rows[0].id],
+    );
+    expect(snapshotOnlyEnrollment.rows).toHaveLength(0);
+    const snapshotOnlyReport = await client.get(
+      `/api/v1/eligibility/semester-report?semesterId=${sem3Id}&batchId=${batch2026Id}`,
+      superAdminToken,
+    );
+    expect(snapshotOnlyReport.status).toBe(200);
+    expect(snapshotOnlyReport.body.data.rows).toContainEqual(
+      expect.objectContaining({
+        volunteer_name: 'Snapshot-Only Volunteer',
+        eligibility: 'NOT_ELIGIBLE',
+        is_snapshot: true,
+      }),
+    );
     expect(historicReport.body.data.rows).toHaveLength(1);
     expect(historicReport.body.data.rows[0]).toMatchObject({
       volunteer_name: 'Ananya Rao',
@@ -896,8 +945,21 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
   });
 
   it('8a. Approval enrolls a pending application in the batch current semester', async () => {
+    const batches = (await client.get('/api/v1/batches', superAdminToken)).body.data.batches;
     const semesterDefinitions = (await client.get('/api/v1/batches', superAdminToken)).body.data.semesterDefinitions;
+    const batch2027 = batches.find((batch: { id: string }) => batch.id === batch2027Id);
+    const semester1Slot = batch2027.semesters.find((slot: { semester_number: number }) => slot.semester_number === 1);
     const semester2Id = semesterDefinitions.find((semester: { semester_number: number }) => semester.semester_number === 2).id;
+    const semester1Policy = await client.post('/api/v1/eligibility/requirements', {
+      name: 'Progression eligibility test, Semester 1',
+      batchSemesterId: semester1Slot.id,
+      minApprovedActivities: 0,
+      requireIcrcCertificate: false,
+      rules: [],
+    }, superAdminToken);
+    expect(semester1Policy.status).toBe(200);
+    const semester1Status = await client.get('/api/v1/eligibility/my-status', vol2027Token);
+    expect(semester1Status.body.data.currentSemester.status).toBe('ELIGIBLE');
     const application = await client.post('/api/v1/auth/register', {
       fullName: 'Advanced Semester Approval',
       dateOfBirth: '2005-05-05',
@@ -927,6 +989,13 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       [batch2027Id],
     );
     expect(currentSemester.rows[0].id).not.toBe(originalApplication.rows[0].batch_semester_id);
+    const semester2Eligibility = await db.query<{ status: string }>(
+      `SELECT status FROM eligibility_records
+       WHERE volunteer_id = $1 AND batch_semester_id = $2 AND is_snapshot = FALSE
+       ORDER BY calculated_at DESC LIMIT 1`,
+      [vol2027Id, currentSemester.rows[0].id],
+    );
+    expect(semester2Eligibility.rows[0].status).toBe('NOT_ELIGIBLE');
 
     const approval = await client.post(
       `/api/v1/volunteers/registrations/${application.body.data.applicationId}/decision`,
@@ -961,6 +1030,14 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
        ORDER BY s.semester_number`,
     );
     expect(semesterEligibility.rows.map((row) => row.semester_number)).toEqual([1, 2, 3, 4, 5, 6]);
+    const restoreSemester1Policy = await client.post('/api/v1/eligibility/requirements', {
+      name: 'Restore Progression eligibility test, Semester 1',
+      batchSemesterId: semester1Slot.id,
+      minApprovedActivities: 2,
+      requireIcrcCertificate: true,
+      rules: [],
+    }, superAdminToken);
+    expect(restoreSemester1Policy.status).toBe(200);
   });
 
   it('8d. Six-semester progression is permissioned, exact-step, and independently settable', async () => {
@@ -1507,6 +1584,30 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       semesterApplicability: 'ODD',
     }, superAdminToken);
     expect(event.status).toBe(201);
+    await db.query(
+      `DELETE FROM event_batch_semesters WHERE event_id = $1 AND batch_id = $2`,
+      [event.body.data.id, batch2026Id],
+    );
+    const repairedRegistration = await client.post(
+      `/api/v1/events/${event.body.data.id}/register`,
+      {},
+      activeLogin.body.data.accessToken,
+    );
+    expect(repairedRegistration.status).toBe(201);
+    const currentSlot = await db.query<{ id: string }>(
+      `SELECT id FROM batch_semesters WHERE batch_id = $1 AND is_current = TRUE`,
+      [batch2026Id],
+    );
+    const repairedMapping = await db.query<{ batch_semester_id: string }>(
+      `SELECT batch_semester_id FROM event_batch_semesters WHERE event_id = $1 AND batch_id = $2`,
+      [event.body.data.id, batch2026Id],
+    );
+    const participantSlot = await db.query<{ batch_semester_id: string }>(
+      `SELECT batch_semester_id FROM event_participants WHERE event_id = $1 AND volunteer_id = $2`,
+      [event.body.data.id, vol2026Id],
+    );
+    expect(repairedMapping.rows[0].batch_semester_id).toBe(currentSlot.rows[0].id);
+    expect(participantSlot.rows[0].batch_semester_id).toBe(currentSlot.rows[0].id);
 
     const [registration, reassignment] = await Promise.all([
       client.post(`/api/v1/events/${event.body.data.id}/register`, {}, activeLogin.body.data.accessToken),
