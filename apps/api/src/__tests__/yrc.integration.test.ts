@@ -95,6 +95,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
   let sem1Id = '';
   let sem3Id = '';
   let vol2026Token = '';
+  let vol2027Token = '';
   let vol2026Id = '';
   let vol2026Qr = '';
   let vol2027Id = '';
@@ -120,7 +121,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(res.status).toBe(200);
     expect(res.body.data.institution).toBe('Kristu Jayanti University (KJU), Bengaluru');
     expect(res.body.data.system).toBe('YRC SYS 2.0');
-    expect(res.body.data.databaseSchema).toBe('008_shared_department_access.sql');
+    expect(res.body.data.databaseSchema).toBe('009_department_convenors.sql');
   });
 
   it('1a. Same-origin cookie requests pass CSRF checks even when the origin is not configured explicitly', async () => {
@@ -470,6 +471,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       email: 'rohan.27bcom205@kristujayanti.com',
       password: 'Volunteer@123',
     });
+    vol2027Token = login2027.body.data.accessToken;
     vol2027Id = login2027.body.data.user.volunteerId;
 
     const vol2027Detail = await client.get(`/api/v1/volunteers/${vol2027Id}`, commAdminToken);
@@ -813,6 +815,173 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       batch_semester_id: currentSemester.rows[0].id,
       eligibility_batch_semester_id: currentSemester.rows[0].id,
     });
+  });
+
+  it('8b. Empty semester slots and history-free volunteer profiles can be removed safely', async () => {
+    const newBatch = await client.post('/api/v1/batches', {
+      batchCode: `2099-${Date.now()}`,
+      name: 'Temporary Slot Deletion Batch',
+      startYear: 2099,
+      endYear: 2100,
+      totalSemesters: 1,
+      initialSemesterNumber: 1,
+    }, superAdminToken);
+    expect(newBatch.status).toBe(201);
+    const semesterDefinitions = (await client.get('/api/v1/batches', superAdminToken)).body.data.semesterDefinitions;
+    const semester2Id = semesterDefinitions.find((semester: { semester_number: number }) => semester.semester_number === 2).id;
+    const firstSlot = await db.query<{ id: string }>(
+      'SELECT id FROM batch_semesters WHERE batch_id = $1 AND semester_id = $2',
+      [newBatch.body.data.id, sem1Id],
+    );
+    const initialSchedule = await client.patch(
+      `/api/v1/batches/${newBatch.body.data.id}/semesters/${firstSlot.rows[0].id}`,
+      { startDate: '2099-01-01', endDate: '2099-02-01' },
+      superAdminToken,
+    );
+    expect(initialSchedule.status).toBe(200);
+    const clearStartDate = await client.patch(
+      `/api/v1/batches/${newBatch.body.data.id}/semesters/${firstSlot.rows[0].id}`,
+      { startDate: null },
+      superAdminToken,
+    );
+    expect(clearStartDate.status).toBe(200);
+    expect(clearStartDate.body.data.start_date).toBeNull();
+    expect(clearStartDate.body.data.end_date).toBe('2099-02-01');
+    const sameDaySchedule = await client.patch(
+      `/api/v1/batches/${newBatch.body.data.id}/semesters/${firstSlot.rows[0].id}`,
+      { startDate: '2099-02-01', endDate: '2099-02-01' },
+      superAdminToken,
+    );
+    expect(sameDaySchedule.status).toBe(200);
+    expect(sameDaySchedule.body.data.start_date).toBe('2099-02-01');
+    const sameDayStored = await db.query<{ start_date: string; end_date: string }>(
+      `SELECT start_date::text AS start_date, end_date::text AS end_date
+       FROM batch_semesters WHERE id = $1`,
+      [firstSlot.rows[0].id],
+    );
+    expect(sameDayStored.rows[0]).toEqual({ start_date: '2099-02-01', end_date: '2099-02-01' });
+    const refreshedBatches = await client.get('/api/v1/batches', superAdminToken);
+    const listedSlot = refreshedBatches.body.data.batches
+      .find((batch: { id: string }) => batch.id === newBatch.body.data.id)
+      .semesters.find((semester: { id: string }) => semester.id === firstSlot.rows[0].id);
+    expect(listedSlot).toMatchObject({ start_date: '2099-02-01', end_date: '2099-02-01' });
+    const invalidSchedule = await client.patch(
+      `/api/v1/batches/${newBatch.body.data.id}/semesters/${firstSlot.rows[0].id}`,
+      { endDate: '2099-01-31' },
+      superAdminToken,
+    );
+    expect(invalidSchedule.status).toBe(400);
+    const unchangedSchedule = await db.query<{ start_date: string; end_date: string }>(
+      `SELECT start_date::text AS start_date, end_date::text AS end_date
+       FROM batch_semesters WHERE id = $1`,
+      [firstSlot.rows[0].id],
+    );
+    expect(unchangedSchedule.rows[0]).toEqual({ start_date: '2099-02-01', end_date: '2099-02-01' });
+
+    const addedSlot = await client.post(
+      `/api/v1/batches/${newBatch.body.data.id}/semesters`,
+      { semesterId: semester2Id, academicYear: '2099-2100' },
+      superAdminToken,
+    );
+    expect(addedSlot.status).toBe(201);
+    const policyBeforeDelete = await db.query(
+      'SELECT id FROM credit_requirements WHERE batch_semester_id = $1',
+      [addedSlot.body.data.id],
+    );
+    expect(policyBeforeDelete.rows).toHaveLength(1);
+
+    const deletedSlot = await client.delete(
+      `/api/v1/batches/${newBatch.body.data.id}/semesters/${addedSlot.body.data.id}`,
+      superAdminToken,
+    );
+    expect(deletedSlot.status).toBe(200);
+    const policyAfterDelete = await db.query(
+      'SELECT id FROM credit_requirements WHERE batch_semester_id = $1',
+      [addedSlot.body.data.id],
+    );
+    expect(policyAfterDelete.rows).toHaveLength(0);
+
+    const retainedVolunteer = await db.query<{ user_id: string }>(
+      'SELECT user_id FROM volunteers WHERE id = $1',
+      [vol2026Id],
+    );
+    const blockedDelete = await client.delete(`/api/v1/users/${retainedVolunteer.rows[0].user_id}`, superAdminToken);
+    expect(blockedDelete.status).toBe(409);
+    expect(blockedDelete.body.error.code).toBe('USER_HAS_RETAINED_RECORDS');
+    const blockedRoleChange = await client.patch(
+      `/api/v1/users/${retainedVolunteer.rows[0].user_id}`,
+      { roleCode: 'DEPARTMENT_LEADER' },
+      superAdminToken,
+    );
+    expect([400, 409]).toContain(blockedRoleChange.status);
+    const retainedProfile = await db.query(
+      'SELECT id FROM volunteers WHERE id = $1',
+      [vol2026Id],
+    );
+    expect(retainedProfile.rows).toHaveLength(1);
+
+    const volunteerRole = await db.query<{ id: string }>(
+      `SELECT id FROM roles WHERE code = 'VOLUNTEER'`,
+    );
+    const testUser = await db.query<{ id: string }>(
+      `INSERT INTO users (email, password_hash, full_name, role_id)
+       VALUES ($1, 'test-hash', 'History-free Volunteer', $2) RETURNING id`,
+      [`role-transition-${Date.now()}@example.test`, volunteerRole.rows[0].id],
+    );
+    await db.query(
+      `INSERT INTO volunteers (
+         user_id, full_name, registration_number, department_id, course, batch_id,
+         current_semester_id, email, mobile_number, qr_token
+       ) VALUES ($1, 'History-free Volunteer', $2, $3, 'BCA', $4, $5, $6, '9000099999', $7)`,
+      [
+        testUser.rows[0].id,
+        `RT${Date.now()}`,
+        csDeptId,
+        batch2026Id,
+        sem1Id,
+        `volunteer-${Date.now()}@example.test`,
+        `qr-${Date.now()}`,
+      ],
+    );
+    const roleChange = await client.patch(
+      `/api/v1/users/${testUser.rows[0].id}`,
+      { roleCode: 'DEPARTMENT_LEADER' },
+      superAdminToken,
+    );
+    expect(roleChange.status).toBe(200);
+    const remainingProfile = await db.query(
+      'SELECT id FROM volunteers WHERE user_id = $1',
+      [testUser.rows[0].id],
+    );
+    expect(remainingProfile.rows).toHaveLength(0);
+    expect((await client.delete(`/api/v1/users/${testUser.rows[0].id}`, superAdminToken)).status).toBe(200);
+  });
+
+  it('8c. Assigned department managers maintain contact cards visible to their volunteers', async () => {
+    const created = await client.post('/api/v1/convenors', {
+      departmentId: commDeptId,
+      name: 'Commerce Contact',
+      designation: 'Student Support',
+      sortOrder: 3,
+    }, commAdminToken);
+    expect(created.status).toBe(201);
+    expect(created.body.data.updated_at).toBeTruthy();
+
+    const volunteerContacts = await client.get('/api/v1/convenors', vol2027Token);
+    expect(volunteerContacts.status).toBe(200);
+    expect(volunteerContacts.body.data).toContainEqual(
+      expect.objectContaining({ id: created.body.data.id, updated_at: created.body.data.updated_at }),
+    );
+
+    const updated = await client.patch(
+      `/api/v1/convenors/${created.body.data.id}`,
+      { sortOrder: 8 },
+      commAdminToken,
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.sort_order).toBe(8);
+    expect(updated.body.data.updated_at).toBeTruthy();
+    expect((await client.delete(`/api/v1/convenors/${created.body.data.id}`, commAdminToken)).status).toBe(200);
   });
 
   it('9. Logout immediately invalidates active JWT session via token_version', async () => {

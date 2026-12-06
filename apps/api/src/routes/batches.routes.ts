@@ -43,7 +43,9 @@ batchesRouter.get(
       req.db.query(`SELECT * FROM semesters ORDER BY semester_number ASC`),
       req.db.query(
         `SELECT bs.*, s.semester_number, s.label AS semester_label,
-                cr.min_approved_activities, cr.require_icrc_certificate
+                cr.min_approved_activities, cr.require_icrc_certificate,
+                bs.start_date::text AS start_date_calendar,
+                bs.end_date::text AS end_date_calendar
          FROM batch_semesters bs
          JOIN semesters s ON s.id = bs.semester_id
          LEFT JOIN credit_requirements cr ON cr.batch_semester_id = bs.id
@@ -52,7 +54,13 @@ batchesRouter.get(
     ]);
 
     const bsByBatch = new Map<string, typeof bsRes.rows>();
-    for (const row of bsRes.rows) {
+    for (const {
+      start_date_calendar: startDate,
+      end_date_calendar: endDate,
+      ...row
+    } of bsRes.rows) {
+      row.start_date = startDate;
+      row.end_date = endDate;
       const list = bsByBatch.get(row.batch_id) ?? [];
       list.push(row);
       bsByBatch.set(row.batch_id, list);
@@ -229,35 +237,40 @@ batchesRouter.patch(
       endDate: z.string().date().nullable().optional(),
     }).refine((value) => Object.keys(value).length > 0, 'Provide at least one schedule field.').parse(req.body);
 
-    const existing = await req.db.query<{ id: string; start_date: string | null; end_date: string | null }>(
-      'SELECT id, start_date, end_date FROM batch_semesters WHERE id = $1 AND batch_id = $2',
-      [batchSemesterId, batchId],
-    );
-    const slot = existing.rows[0];
-    if (!slot) throw new AppError(404, 'BATCH_SEMESTER_NOT_FOUND', 'Semester slot not found for this batch.');
+    const updated = await req.db.withTransaction(async (tx) => {
+      const existing = await tx.query<{ id: string; start_date: string | null; end_date: string | null }>(
+        `SELECT id, start_date::text AS start_date, end_date::text AS end_date
+         FROM batch_semesters
+         WHERE id = $1 AND batch_id = $2 FOR UPDATE`,
+        [batchSemesterId, batchId],
+      );
+      const slot = existing.rows[0];
+      if (!slot) throw new AppError(404, 'BATCH_SEMESTER_NOT_FOUND', 'Semester slot not found for this batch.');
 
-    const startDate = input.startDate === undefined ? slot.start_date : input.startDate;
-    const endDate = input.endDate === undefined ? slot.end_date : input.endDate;
-    if (startDate && endDate && startDate > endDate) {
-      throw new AppError(400, 'INVALID_SEMESTER_DATES', 'Semester end date must be on or after its start date.');
-    }
+      const startDate = input.startDate === undefined ? slot.start_date : input.startDate;
+      const endDate = input.endDate === undefined ? slot.end_date : input.endDate;
+      if (startDate && endDate && startDate > endDate) {
+        throw new AppError(400, 'INVALID_SEMESTER_DATES', 'Semester end date must be on or after its start date.');
+      }
 
-    const updated = await req.db.query(
-      `UPDATE batch_semesters
-       SET academic_year = COALESCE($1, academic_year), start_date = $2, end_date = $3, updated_at = NOW()
-       WHERE id = $4 AND batch_id = $5
-       RETURNING *`,
-      [input.academicYear, startDate, endDate, batchSemesterId, batchId],
-    );
-    await recordAuditLog(req.db, {
-      actorUserId: req.authUser!.id,
-      action: 'BATCH_SEMESTER_SCHEDULE_UPDATED',
-      entityType: 'batch_semester',
-      entityId: batchSemesterId,
-      metadata: input,
-      req,
+      const result = await tx.query(
+        `UPDATE batch_semesters
+         SET academic_year = COALESCE($1, academic_year), start_date = $2, end_date = $3, updated_at = NOW()
+         WHERE id = $4 AND batch_id = $5
+         RETURNING *`,
+        [input.academicYear, startDate, endDate, batchSemesterId, batchId],
+      );
+      await recordAuditLog(tx, {
+        actorUserId: req.authUser!.id,
+        action: 'BATCH_SEMESTER_SCHEDULE_UPDATED',
+        entityType: 'batch_semester',
+        entityId: batchSemesterId,
+        metadata: input,
+        req,
+      });
+      return { ...result.rows[0], start_date: startDate, end_date: endDate };
     });
-    res.json({ success: true, data: updated.rows[0] });
+    res.json({ success: true, data: updated });
   }),
 );
 
@@ -325,6 +338,7 @@ batchesRouter.delete(
     const batchSemesterId = z.string().uuid().parse(req.params.batchSemesterId);
     try {
       await req.db.withTransaction(async (tx) => {
+        await tx.query('SELECT id FROM academic_batches WHERE id = $1 FOR UPDATE', [batchId]);
         const slotRes = await tx.query<{ id: string; semester_number: number; is_current: boolean; status: string }>(
           `SELECT bs.id, bs.is_current, bs.status, s.semester_number
            FROM batch_semesters bs JOIN semesters s ON s.id = bs.semester_id

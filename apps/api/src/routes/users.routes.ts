@@ -192,6 +192,27 @@ usersRouter.patch(
         }
       }
 
+      if (input.roleCode && input.roleCode !== 'VOLUNTEER') {
+        const volunteer = await tx.query<{ id: string }>(
+          'SELECT id FROM volunteers WHERE user_id = $1 FOR UPDATE',
+          [userId],
+        );
+        if (volunteer.rows[0]) {
+          const applications = await tx.query<{ id: string }>(
+            'SELECT id FROM volunteer_applications WHERE volunteer_id = $1 LIMIT 1',
+            [volunteer.rows[0].id],
+          );
+          if (applications.rows[0]) {
+            throw new AppError(
+              409,
+              'VOLUNTEER_PROFILE_HAS_HISTORY',
+              'This volunteer profile is linked to a retained application and cannot be removed by changing roles.',
+            );
+          }
+          await tx.query('DELETE FROM volunteers WHERE id = $1', [volunteer.rows[0].id]);
+        }
+      }
+
       await recordAuditLog(tx, {
         actorUserId: req.authUser!.id,
         action: 'USER_UPDATED',

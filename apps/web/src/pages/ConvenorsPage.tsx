@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Building2, Mail, Plus, ShieldAlert, Sparkles, Trash2, UserRound, UsersRound } from 'lucide-react';
 import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
-import { ApiError, api } from '../lib/api';
+import { ApiError, api, apiRequest } from '../lib/api';
 import { GlassCard, Modal, PageHeader, StatusBadge, btnPrimaryCls, btnSecondaryCls, inputCls } from '../components/ui/GlassUI';
 import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 
@@ -17,6 +17,7 @@ type Assignment = {
   role_code: string; role_name: string; departmentId: string; departmentName: string;
 };
 type ConvenorProfile = { id: string; userId: string; name: string; email: string; status: string; assignments: Assignment[]; volunteer?: Volunteer };
+type DepartmentContact = { id: string; department_id: string; department_name: string; name: string; designation: string; email: string | null; phone: string | null; photo_mime_type: string | null; sort_order: number; is_active: boolean; updated_at: string };
 
 const designation = (code: string) => code === ROLES.DEPARTMENT_LEADER ? 'Department Leader'
   : code === ROLES.JOINT_SECRETARY ? 'Department Joint Secretary' : 'Department Administrator';
@@ -35,6 +36,12 @@ export function ConvenorsPage() {
   const [accountMode, setAccountMode] = useState<'existing' | 'new'>('new');
   const [newLeader, setNewLeader] = useState({ fullName: '', email: '', password: '' });
   const [saving, setSaving] = useState(false);
+  const [contacts, setContacts] = useState<DepartmentContact[]>([]);
+  const [contactOpen, setContactOpen] = useState(false);
+  const [editingContact, setEditingContact] = useState<DepartmentContact | null>(null);
+  const [contactForm, setContactForm] = useState({ departmentId: '', name: '', designation: '', email: '', phone: '', sortOrder: '0' });
+  const contactRequestGeneration = useRef(0);
+  const contactEditorGeneration = useRef(0);
 
   const canRead = hasPermission(PERMISSIONS.DEPARTMENTS_VIEW_ALL)
     || hasPermission(PERMISSIONS.DEPARTMENTS_MANAGE_ASSIGNED)
@@ -95,6 +102,52 @@ export function ConvenorsPage() {
 
   useEffect(() => { void loadDirectory(); }, [canRead, isSuperAdmin]);
 
+  const loadContacts = async () => {
+    const generation = ++contactRequestGeneration.current;
+    try {
+      const loaded = await api.get<DepartmentContact[]>(`/convenors${isSuperAdmin ? '?includeInactive=true' : ''}`);
+      if (contactRequestGeneration.current === generation) setContacts(loaded);
+    } catch (err) {
+      if (contactRequestGeneration.current === generation) {
+        setError(err instanceof ApiError ? err.message : 'Unable to load department contact cards.');
+      }
+    }
+  };
+  useEffect(() => {
+    void loadContacts();
+    return () => { contactRequestGeneration.current += 1; };
+  }, [isSuperAdmin]);
+
+  const openContact = (contact?: DepartmentContact) => {
+    contactEditorGeneration.current += 1;
+    setEditingContact(contact ?? null);
+    setContactForm(contact
+      ? { departmentId: contact.department_id, name: contact.name, designation: contact.designation, email: contact.email ?? '', phone: contact.phone ?? '', sortOrder: String(contact.sort_order) }
+      : { departmentId: departments[0]?.id ?? '', name: '', designation: '', email: '', phone: '', sortOrder: '0' });
+    setContactOpen(true);
+  };
+  const saveContact = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const editorGeneration = contactEditorGeneration.current;
+    setSaving(true); setError(null);
+    const form = new FormData();
+    Object.entries(contactForm).forEach(([key, value]) => form.append(key, value));
+    const photo = (event.currentTarget.elements.namedItem('contactPhoto') as HTMLInputElement)?.files?.[0];
+    if (photo) form.append('photo', photo);
+    try {
+      if (editingContact) await apiRequest(`/convenors/${editingContact.id}`, { method: 'PATCH', body: form });
+      else await api.post('/convenors', form);
+      if (contactEditorGeneration.current === editorGeneration) setContactOpen(false);
+      await loadContacts();
+    } catch (err) { setError(err instanceof ApiError ? err.message : 'Unable to save department contact.'); }
+    finally { setSaving(false); }
+  };
+  const hideContact = async (contact: DepartmentContact) => {
+    if (!window.confirm(`Hide ${contact.name} from the ${contact.department_name} contact directory?`)) return;
+    try { await api.delete(`/convenors/${contact.id}`); await loadContacts(); }
+    catch (err) { setError(err instanceof ApiError ? err.message : 'Unable to hide this contact.'); }
+  };
+
   const filteredProfiles = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return profiles;
@@ -142,9 +195,14 @@ export function ConvenorsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Student Convenors"
-        subtitle="A live directory of student leadership assignments for the departments in your authorized scope."
+        subtitle="Department contact cards and current student leadership assignments in your authorized scope."
         actions={canManage && departments.length > 0 ? <button type="button" onClick={() => setAssignOpen(true)} className={btnPrimaryCls}><Plus className="w-4 h-4" /> Add a leader account</button> : undefined}
       />
+
+      <GlassCard>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display font-bold text-white">Department Contact Cards</h2><p className="mt-1 text-xs text-zinc-400">Published contacts are visible to volunteers in their own department.</p></div>{canManage && <button type="button" onClick={() => openContact()} className={btnPrimaryCls}><Plus className="h-4 w-4" /> Add contact</button>}</div>
+        {contacts.length === 0 ? <p className="mt-4 text-sm text-zinc-500">No active department contact cards yet.</p> : <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{contacts.map((contact) => <div key={contact.id} className={`rounded-2xl border p-4 ${contact.is_active ? 'border-white/10 bg-white/[.03]' : 'border-amber-400/15 bg-amber-400/[.03]'}`}><div className="flex items-start gap-3"><div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/10 bg-white/[.05] text-sm font-semibold text-amber-200">{contact.photo_mime_type ? <img src={`/api/v1/convenors/${contact.id}/photo?v=${encodeURIComponent(contact.updated_at)}`} alt="" className="h-full w-full object-cover" /> : contact.name.split(/\s+/).slice(0,2).map((part) => part[0]).join('').toUpperCase()}</div><div className="min-w-0 flex-1"><p className="font-semibold text-white">{contact.name}</p><p className="text-xs text-amber-200">{contact.designation}</p><p className="mt-1 text-[11px] text-zinc-500">{contact.department_name}</p>{contact.email && <a className="mt-2 block break-all text-xs text-zinc-300 hover:text-white" href={`mailto:${contact.email}`}>{contact.email}</a>}{contact.phone && <a className="mt-1 block text-xs text-zinc-300 hover:text-white" href={`tel:${contact.phone}`}>{contact.phone}</a>}</div></div>{canManage && <div className="mt-3 flex gap-2 border-t border-white/[.06] pt-3"><button type="button" onClick={() => openContact(contact)} className={btnSecondaryCls}>Edit</button>{contact.is_active && <button type="button" onClick={() => void hideContact(contact)} className="rounded-xl border border-rose-400/20 px-3 py-2 text-xs text-rose-200 hover:bg-rose-400/10">Hide</button>}</div>}</div>)}</div>}
+      </GlassCard>
 
       <GlassCard mirror className="relative overflow-hidden p-0">
         <div className="absolute -right-14 -top-24 h-64 w-64 rounded-full bg-[#C8102E]/10 blur-3xl" aria-hidden="true" />
@@ -162,7 +220,7 @@ export function ConvenorsPage() {
       </GlassCard>
 
       {!canRead && <div className="rounded-2xl border border-amber-400/20 bg-amber-400/[.06] p-4 text-sm text-amber-100"><ShieldAlert className="mr-2 inline h-4 w-4" />The current API permissions do not expose the leadership directory to volunteer accounts. A published directory endpoint and volunteer read permission would be needed to show these records here.</div>}
-      {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200"><span>{error}</span><button type="button" onClick={() => void loadDirectory()} className="underline underline-offset-2">Retry</button></div>}
+      {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200"><span>{error}</span><button type="button" onClick={() => { void loadDirectory(); void loadContacts(); }} className="underline underline-offset-2">Retry</button></div>}
 
       {canRead && <>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -215,6 +273,18 @@ export function ConvenorsPage() {
           </>}
           <div><label className="mb-1.5 block text-xs font-medium text-zinc-300">Designation</label><select value={assignment.roleCode} onChange={(e) => setAssignment({ ...assignment, roleCode: e.target.value as typeof assignment.roleCode })} className={inputCls}><option value={ROLES.DEPARTMENT_LEADER}>Department Leader</option><option value={ROLES.JOINT_SECRETARY}>Department Joint Secretary</option></select><p className="mt-1.5 text-xs text-zinc-500">These are the student leadership designations supported by the current API.</p></div>
           <button type="submit" disabled={saving || !assignment.departmentId || (accountMode === 'existing' && !assignment.userId)} className={`${btnPrimaryCls} w-full`}>{saving ? 'Saving assignment…' : accountMode === 'new' ? 'Create leader account' : 'Assign responsibility'}</button>
+        </form>
+      </Modal>
+
+      <Modal open={contactOpen} onClose={() => { contactEditorGeneration.current += 1; setContactOpen(false); }} title={editingContact ? 'Edit department contact' : 'Add department contact'}>
+        <form onSubmit={saveContact} className="space-y-3">
+          {!editingContact && <label className="block text-xs text-zinc-400">Department<select required value={contactForm.departmentId} onChange={(e) => setContactForm({ ...contactForm, departmentId: e.target.value })} className={`${inputCls} mt-1`}>{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
+          <input required minLength={2} maxLength={150} placeholder="Full name" value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className={inputCls} />
+          <input required minLength={2} maxLength={120} placeholder="Designation / role" value={contactForm.designation} onChange={(e) => setContactForm({ ...contactForm, designation: e.target.value })} className={inputCls} />
+          <input type="email" placeholder="Email (optional)" value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className={inputCls} />
+          <input type="tel" maxLength={40} placeholder="Phone (optional)" value={contactForm.phone} onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })} className={inputCls} />
+          <label className="block text-xs text-zinc-400">Profile photo (PNG/JPEG, max 1 MB)<input name="contactPhoto" type="file" accept="image/png,image/jpeg" className={`${inputCls} mt-1`} /></label>
+          <button type="submit" disabled={saving} className={`${btnPrimaryCls} w-full`}>{saving ? 'Saving…' : editingContact ? 'Save changes' : 'Add contact'}</button>
         </form>
       </Modal>
     </div>

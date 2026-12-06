@@ -118,8 +118,8 @@ export function EligibilityPage() {
     const selectedBatch = reportOptions?.batches.find((batch) => batch.id === batchId);
     const selectedDepartment = reportOptions?.departments.find((department) => department.id === departmentId);
     const generated = new Date().toLocaleString();
-    const columns = ['Sl. No.', 'Volunteer Name', 'Registration Number', 'Department', 'Academic Batch', 'Semester', 'Credit Eligibility', 'Status'];
-    const rows = report.rows.map((row) => [row.serial_number, row.volunteer_name, row.registration_number, row.department, row.academic_batch, row.semester, row.eligibility === 'ELIGIBLE' ? 'Eligible' : 'Not Eligible', row.status]);
+    const columns = ['Sl. No.', 'Volunteer Name', 'Registration Number', 'Department', 'Academic Batch', 'Semester', 'Credit Eligibility', 'Status', 'Approved Activities', 'ICRC Verified', 'Outstanding Criteria'];
+    const rows = report.rows.map((row) => [row.serial_number, row.volunteer_name, row.registration_number, row.department, row.academic_batch, row.semester, row.eligibility === 'ELIGIBLE' ? 'Eligible' : 'Not Eligible', row.status, `${row.activities_completed}/${row.activities_required}`, row.certificate_completed ? 'Yes' : 'No', (row.missing_items ?? []).join('; ')]);
     const worksheet = XLSX.utils.aoa_to_sheet([
       ['Kristu Jayanti University (KJU), Bengaluru — Youth Red Cross'],
       ['Semester-wise Credit Eligibility Report'],
@@ -137,8 +137,8 @@ export function EligibilityPage() {
       columns,
       ...rows,
     ]);
-    worksheet['!cols'] = [{ wch: 9 }, { wch: 28 }, { wch: 22 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 22 }, { wch: 14 }];
-    worksheet['!autofilter'] = { ref: `A14:H${Math.max(14, 13 + rows.length)}` };
+    worksheet['!cols'] = [{ wch: 9 }, { wch: 28 }, { wch: 22 }, { wch: 28 }, { wch: 18 }, { wch: 16 }, { wch: 22 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 60 }];
+    worksheet['!autofilter'] = { ref: `A14:K${Math.max(14, 13 + rows.length)}` };
     worksheet['!freeze'] = { xSplit: 0, ySplit: 14 };
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Semester Eligibility');
@@ -352,7 +352,13 @@ export function EligibilityPage() {
                     <td className="px-4 py-3 text-zinc-300">{row.department}</td>
                     <td className="px-4 py-3 text-zinc-300">{row.academic_batch}</td>
                     <td className="px-4 py-3 text-zinc-300">{row.semester}</td>
-                    <td className="px-4 py-3"><StatusBadge status={row.eligibility} /></td>
+                    <td className="px-4 py-3"><StatusBadge status={row.eligibility} />
+                      <details className="mt-2 max-w-xs text-[11px] text-zinc-400"><summary className="cursor-pointer">Criteria: {row.activities_completed}/{row.activities_required} activities · ICRC {row.certificate_completed ? 'verified' : 'pending'}</summary>
+                        {(row.criteria?.length ?? 0) > 0 && <ul className="mt-1 space-y-1">{row.criteria.map((criterion: { description: string; met: boolean; current: number; target: number }, index: number) => <li key={`${criterion.description}-${index}`} className={criterion.met ? 'text-emerald-200' : 'text-amber-200'}>{criterion.description}: {criterion.current}/{criterion.target} · {criterion.met ? 'Met' : 'Not met'}</li>)}</ul>}
+                        {(row.missing_items?.length ?? 0) > 0 ? <ul className="mt-1 list-disc pl-4 text-rose-200">{row.missing_items.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul> : <p className="mt-1 text-emerald-200">All configured criteria met.</p>}
+                        {row.is_snapshot && <p className="mt-1 text-amber-200">Saved semester result · {row.calculated_at ? new Date(row.calculated_at).toLocaleDateString() : ''}</p>}
+                      </details>
+                    </td>
                     <td className="px-4 py-3"><StatusBadge status={row.status} /></td>
                   </tr>)}
                 </tbody>

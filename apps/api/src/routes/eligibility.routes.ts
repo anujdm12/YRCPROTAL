@@ -104,7 +104,7 @@ eligibilityRouter.get(
               s.id AS semester_id, s.label AS semester_label, s.semester_number,
               er.id AS eligibility_record_id, er.status AS eligibility_status,
               er.activities_completed, er.activities_required, er.certificate_completed,
-              er.calculated_at, er.is_snapshot
+              er.calculated_at, er.is_snapshot, er.breakdown_json
        FROM academic_enrollments ae
        JOIN batch_semesters bs ON bs.id = ae.batch_semester_id
        JOIN semesters s ON s.id = bs.semester_id
@@ -152,6 +152,8 @@ eligibilityRouter.get(
       activities_completed: row.activities_completed ?? 0,
       activities_required: row.activities_required ?? 0,
       certificate_completed: Boolean(row.certificate_completed),
+      criteria: (typeof row.breakdown_json === 'string' ? JSON.parse(row.breakdown_json) : row.breakdown_json)?.rulesEvaluated ?? [],
+      missing_items: (typeof row.breakdown_json === 'string' ? JSON.parse(row.breakdown_json) : row.breakdown_json)?.missingItems ?? [],
       is_snapshot: Boolean(row.is_snapshot),
       calculated_at: row.calculated_at,
     }));
@@ -164,12 +166,14 @@ eligibilityRouter.get(
         ['Registration Number', 'registration_number'], ['Department', 'department'],
         ['Academic Batch', 'academic_batch'], ['Semester', 'semester'],
         ['Credit Eligibility', 'eligibility'], ['Status', 'status'],
+        ['Activities', 'activities_completed'], ['Activities Required', 'activities_required'],
+        ['Certificate Verified', 'certificate_completed'], ['Outstanding Criteria', 'missing_items'],
       ];
       const csvCell = (value: unknown) => {
         const text = String(value ?? '');
         return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
       };
-      const content = [columns.map(([heading]) => csvCell(heading)).join(','), ...rows.map((row) => columns.map(([, field]) => csvCell(row[field])).join(','))].join('\r\n');
+      const content = [columns.map(([heading]) => csvCell(heading)).join(','), ...rows.map((row) => columns.map(([, field]) => csvCell(Array.isArray(row[field]) ? row[field].join('; ') : row[field])).join(','))].join('\r\n');
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', 'attachment; filename="yrc-semester-eligibility.csv"');
       return res.send(`\uFEFF${content}`);

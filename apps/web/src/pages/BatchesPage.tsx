@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRightCircle, Layers, Pencil, Plus, Trash2 } from 'lucide-react';
 import { PERMISSIONS } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
@@ -25,6 +25,9 @@ export function BatchesPage() {
   const [deletingBatch, setDeletingBatch] = useState(false);
   const [scheduleTarget, setScheduleTarget] = useState<{ batch: any; semester: any } | null>(null);
   const [scheduleForm, setScheduleForm] = useState({ academicYear: '', startDate: '', endDate: '' });
+  const scheduleEditorGeneration = useRef(0);
+  const scheduleSavesInProgress = useRef(new Set<string>());
+  const [savingScheduleIds, setSavingScheduleIds] = useState<Set<string>>(new Set());
   const [progressTarget, setProgressTarget] = useState<{ batch: any; targetSemesterId: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,7 +42,7 @@ export function BatchesPage() {
 
   const load = (selectedDepartmentId = departmentId) => {
     const query = selectedDepartmentId ? `?departmentId=${encodeURIComponent(selectedDepartmentId)}` : '';
-    api.get<{ batches: any[]; semesterDefinitions: any[] }>(`/batches${query}`).then((d) => {
+    return api.get<{ batches: any[]; semesterDefinitions: any[] }>(`/batches${query}`).then((d) => {
       setBatches(d.batches);
       setSemDefs(d.semesterDefinitions);
     }).catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Unable to load batch summaries.'));
@@ -97,6 +100,8 @@ export function BatchesPage() {
   };
 
   const openScheduleEditor = (batch: any, semester: any) => {
+    if (scheduleSavesInProgress.current.has(semester.id)) return;
+    scheduleEditorGeneration.current += 1;
     setScheduleTarget({ batch, semester });
     setScheduleForm({
       academicYear: semester.academic_year ?? '',
@@ -108,17 +113,45 @@ export function BatchesPage() {
   const handleScheduleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scheduleTarget) return;
+    const semesterId = scheduleTarget.semester.id;
+    if (scheduleSavesInProgress.current.has(semesterId)) return;
+    scheduleSavesInProgress.current.add(semesterId);
+    setSavingScheduleIds(new Set(scheduleSavesInProgress.current));
+    const editorGeneration = scheduleEditorGeneration.current;
     setError(null);
     try {
-      await api.patch(`/batches/${scheduleTarget.batch.id}/semesters/${scheduleTarget.semester.id}`, {
+      const updatedSlot = await api.patch<{
+        id: string;
+        academic_year: string;
+        start_date: string | null;
+        end_date: string | null;
+      }>(`/batches/${scheduleTarget.batch.id}/semesters/${semesterId}`, {
         academicYear: scheduleForm.academicYear,
         startDate: scheduleForm.startDate || null,
         endDate: scheduleForm.endDate || null,
       });
-      setScheduleTarget(null);
-      load();
+      setBatches((current) => current.map((batch) => batch.id === scheduleTarget.batch.id
+        ? {
+          ...batch,
+          semesters: batch.semesters.map((semester: any) => semester.id === updatedSlot.id
+            ? {
+              ...semester,
+              academic_year: updatedSlot.academic_year,
+              start_date: updatedSlot.start_date,
+              end_date: updatedSlot.end_date,
+            }
+            : semester),
+        }
+        : batch));
+      if (scheduleEditorGeneration.current === editorGeneration) {
+        setScheduleTarget(null);
+      }
+      await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to update semester schedule.');
+    } finally {
+      scheduleSavesInProgress.current.delete(semesterId);
+      setSavingScheduleIds(new Set(scheduleSavesInProgress.current));
     }
   };
 
@@ -240,8 +273,9 @@ export function BatchesPage() {
                       {canManage && (
                         <button
                           type="button"
+                          disabled={savingScheduleIds.has(bs.id)}
                           onClick={() => openScheduleEditor(b, bs)}
-                          className="rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                          className="rounded-md p-1 text-zinc-400 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                           aria-label={`Edit ${bs.semester_label} schedule for ${b.name}`}
                           title="Edit semester schedule"
                         >

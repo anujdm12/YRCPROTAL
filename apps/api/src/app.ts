@@ -10,6 +10,7 @@ import { attendanceRouter } from './routes/attendance.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { batchesRouter } from './routes/batches.routes.js';
 import { certificatesRouter } from './routes/certificates.routes.js';
+import { convenorsRouter } from './routes/convenors.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
 import { departmentsRouter } from './routes/departments.routes.js';
 import { eligibilityRouter } from './routes/eligibility.routes.js';
@@ -142,7 +143,7 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
   app.get('/api/v1/health', async (req, res, next) => {
     try {
       await req.db.query('SELECT 1');
-      const requiredMigration = '008_shared_department_access.sql';
+      const requiredMigration = '009_department_convenors.sql';
       const migration = await req.db.query<{ filename: string }>(
         `SELECT filename FROM schema_migrations WHERE filename = $1 LIMIT 1`,
         [requiredMigration],
@@ -185,6 +186,7 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
   app.use('/api/v1/events', eventsRouter);
   app.use('/api/v1/attendance', attendanceRouter);
   app.use('/api/v1/certificates', certificatesRouter);
+  app.use('/api/v1/convenors', convenorsRouter);
   app.use('/api/v1/eligibility', eligibilityRouter);
   app.use('/api/v1/announcements', announcementsRouter);
   app.use('/api/v1/reports', reportsRouter);
