@@ -380,12 +380,20 @@ authRouter.patch(
     const input = z
       .object({
         fullName: z.string().trim().min(2).max(150).optional(),
+        email: z.string().trim().email().max(254).optional(),
         mobileNumber: z.string().trim().min(10).max(20).optional(),
+        course: z.string().trim().min(2).max(120).optional(),
         gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
       })
       .parse(req.body);
 
     await req.db.withTransaction(async (tx) => {
+      if (input.email) {
+        const conflict = await tx.query('SELECT id FROM users WHERE lower(email)=lower($1) AND id<>$2', [input.email, req.authUser!.id]);
+        if (conflict.rows.length) throw new AppError(409, 'EMAIL_IN_USE', 'That email address is already in use.');
+        await tx.query(`UPDATE users SET email=$1, updated_at=NOW() WHERE id=$2`, [input.email, req.authUser!.id]);
+        if (req.authUser!.volunteerId) await tx.query(`UPDATE volunteers SET email=$1, updated_at=NOW() WHERE user_id=$2`, [input.email, req.authUser!.id]);
+      }
       if (input.fullName) {
         await tx.query(`UPDATE users SET full_name = $1, updated_at = NOW() WHERE id = $2`, [
           input.fullName,
@@ -407,6 +415,7 @@ authRouter.patch(
           params.push(input.gender);
           updates.push(`gender = $${params.length}`);
         }
+        if (input.course) { params.push(input.course); updates.push(`course = $${params.length}`); }
         if (updates.length > 0) {
           params.push(req.authUser!.volunteerId);
           await tx.query(

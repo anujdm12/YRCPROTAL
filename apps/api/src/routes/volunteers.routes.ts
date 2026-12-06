@@ -647,7 +647,7 @@ volunteersRouter.get(
       assertDepartmentAccess(req.authUser!, vol.department_id);
     }
 
-    const [enrollments, participation, certificates] = await Promise.all([
+    const [enrollments, participation] = await Promise.all([
       req.db.query(
         `SELECT ae.*, s.label AS semester_label, s.semester_number, bs.academic_year,
                 er.status AS eligibility_status, er.activities_completed, er.activities_required
@@ -672,15 +672,6 @@ volunteersRouter.get(
          ORDER BY e.event_date DESC`,
         [volunteerId],
       ),
-      req.db.query(
-        `SELECT c.*, s.label AS semester_label
-         FROM certificates c
-         JOIN batch_semesters bs ON bs.id = c.batch_semester_id
-         JOIN semesters s ON s.id = bs.semester_id
-         WHERE c.volunteer_id = $1
-         ORDER BY c.submitted_at DESC`,
-        [volunteerId],
-      ),
     ]);
 
     res.json({
@@ -689,7 +680,6 @@ volunteersRouter.get(
         volunteer: vol,
         enrollments: enrollments.rows,
         participation: participation.rows,
-        certificates: certificates.rows,
       },
     });
   }),

@@ -45,7 +45,7 @@ export async function recalculateVolunteerEligibility(
 
   let requirementId = reqRes.rows[0]?.id ?? null;
   let activitiesRequired = reqRes.rows[0]?.min_approved_activities ?? 2;
-  let certificateRequired = reqRes.rows[0]?.require_icrc_certificate ?? true;
+  const certificateRequired = false;
 
   if (!reqRes.rows[0]) {
     const settingsRes = await db.query<{ value_json: unknown }>(
@@ -85,7 +85,9 @@ export async function recalculateVolunteerEligibility(
   const creditsEarned = actRes.rows.reduce((sum, r) => sum + Number(r.credits_earned || 1), 0);
 
   // 3. Fetch VERIFIED certificates only (PENDING / REJECTED never count)
-  const certRes = await db.query<{
+  const certRes = { rows: [] as Array<{ id: string; title: string; certificate_type: string; verified_at: Date | null }> };
+  /* Historical certificate rows are retained, but no longer participate in credits.
+  const oldCertRes = await db.query<{
     id: string;
     title: string;
     certificate_type: string;
@@ -100,8 +102,9 @@ export async function recalculateVolunteerEligibility(
     [volunteerId, batchSemesterId],
   );
 
-  const hasIcrcCert = certRes.rows.some((c) => c.certificate_type.toUpperCase() === 'ICRC');
-  const certificateCompleted = !certificateRequired || hasIcrcCert;
+  const hasIcrcCert = false;
+  const certificateCompleted = true;
+  */
 
   // 4. Evaluate custom credit_requirement_rules if present
   const rulesEvaluated: EligibilityBreakdown['rulesEvaluated'] = [];
@@ -119,7 +122,7 @@ export async function recalculateVolunteerEligibility(
     target: activitiesRequired,
   });
 
-  if (certificateRequired) {
+  if (false) {
     if (!hasIcrcCert) {
       missingItems.push('Submit and obtain verification for the ICRC certificate');
     }
@@ -159,7 +162,7 @@ export async function recalculateVolunteerEligibility(
           current: count,
           target: rule.threshold_value,
         });
-      } else if (rule.rule_type === 'CERTIFICATE_REQUIRED' && rule.certificate_type) {
+      } else if (false && rule.rule_type === 'CERTIFICATE_REQUIRED' && rule.certificate_type) {
         const count = certRes.rows.filter(
           (c) => c.certificate_type.toUpperCase() === rule.certificate_type!.toUpperCase(),
         ).length;

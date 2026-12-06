@@ -23,9 +23,8 @@ const imageMimeTypes = new Set(['image/jpeg', 'image/png']);
 convenorsRouter.get('/', asyncHandler(async (req, res) => {
   const user = req.authUser!;
   const askedDepartment = req.query.departmentId ? z.string().uuid().parse(req.query.departmentId) : undefined;
-  if (askedDepartment) assertDepartmentAccess(user, askedDepartment);
-  if (!isSuperAdmin(user) && user.departmentIds.length === 0) return res.json({ success: true, data: [] });
-  const deptIds = isSuperAdmin(user) ? (askedDepartment ? [askedDepartment] : null) : (askedDepartment ? [askedDepartment] : user.departmentIds);
+  if (askedDepartment && !isSuperAdmin(user) && user.departmentIds.length > 0) assertDepartmentAccess(user, askedDepartment);
+  const deptIds = askedDepartment ? [askedDepartment] : null;
   const showInactive = isSuperAdmin(user) && req.query.includeInactive === 'true';
   const result = await req.db.query(
     `SELECT c.id, c.department_id, c.name, c.designation, c.email, c.phone,

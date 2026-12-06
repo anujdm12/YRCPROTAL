@@ -10,7 +10,6 @@ import { announcementsRouter } from './routes/announcements.routes.js';
 import { attendanceRouter } from './routes/attendance.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { batchesRouter } from './routes/batches.routes.js';
-import { certificatesRouter } from './routes/certificates.routes.js';
 import { convenorsRouter } from './routes/convenors.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
 import { departmentsRouter } from './routes/departments.routes.js';
@@ -195,7 +194,6 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
   app.use('/api/v1/batches', batchesRouter);
   app.use('/api/v1/events', eventsRouter);
   app.use('/api/v1/attendance', attendanceRouter);
-  app.use('/api/v1/certificates', certificatesRouter);
   app.use('/api/v1/convenors', convenorsRouter);
   app.use('/api/v1/eligibility', eligibilityRouter);
   app.use('/api/v1/announcements', announcementsRouter);
