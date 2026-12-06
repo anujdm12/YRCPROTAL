@@ -127,7 +127,7 @@ export function SemestersPage() {
         title="Semester Management"
         subtitle="Batch-relative semester matrix showing concurrent active semesters and credit policies across cohorts"
         actions={canManageBatches && batches.length > 0 ? (
-          <button type="button" disabled={batchesWithAvailableSlots.length === 0} onClick={() => openAdd(batchesWithAvailableSlots[0] ?? batches[0])} className={`${btnPrimaryCls} disabled:opacity-40`}>
+          <button type="button" onClick={() => openAdd(batchesWithAvailableSlots[0] ?? batches[0])} className={btnPrimaryCls}>
             <Plus className="h-4 w-4" /> Add Semester Slot
           </button>
         ) : undefined}
