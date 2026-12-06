@@ -1,5 +1,7 @@
 import serverless from 'serverless-http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { createBatchSchema } from '@yrc/shared';
 import { createApp } from '../app.js';
 import type { DbPool } from '../db/client.js';
 import { seedInstitution } from '../db/seed.js';
@@ -39,6 +41,77 @@ describe('API error diagnostics', () => {
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json.mock.calls[0][0].error.message).toBe('An unexpected institutional system error occurred.');
       expect(JSON.stringify(res.json.mock.calls[0][0])).not.toContain('password');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('returns a validation response for a Zod error created by the API package', () => {
+    const parsed = z.object({ semesterNumber: z.number().int().min(1).max(6) }).safeParse({ semesterNumber: 7 });
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+
+    const req = { method: 'POST', baseUrl: '/api/v1/batches', path: '/', route: { path: '/' } } as any;
+    const res = {
+      locals: {},
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    } as any;
+    errorMiddleware(parsed.error, req, res, vi.fn());
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json.mock.calls[0][0].error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: 'Input validation failed',
+      details: [{ path: 'semesterNumber', message: expect.any(String) }],
+    });
+  });
+
+  it('returns a validation response for a Zod error created by @yrc/shared', () => {
+    const parsed = createBatchSchema.safeParse({
+      batchCode: 'TEST',
+      name: 'Test Batch',
+      startYear: 2030,
+      endYear: 2033,
+      totalSemesters: 6,
+      initialSemesterNumber: 7,
+    });
+    expect(parsed.success).toBe(false);
+    if (parsed.success) return;
+
+    const req = { method: 'POST', baseUrl: '/api/v1/batches', path: '/', route: { path: '/' } } as any;
+    const res = {
+      locals: {},
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    } as any;
+    errorMiddleware(parsed.error, req, res, vi.fn());
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json.mock.calls[0][0].error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      message: 'Input validation failed',
+      details: [{ path: 'initialSemesterNumber', message: expect.any(String) }],
+    });
+  });
+
+  it('does not treat arbitrary errors with malformed issue data as Zod validation errors', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const malformed = Object.assign(new Error('database operation failed'), {
+      name: 'ZodError',
+      issues: [{ code: 'database_failure', path: [], message: 'database operation failed' }],
+    });
+    const req = { method: 'POST', baseUrl: '/api/v1/batches', path: '/', route: { path: '/' } } as any;
+    const res = {
+      locals: {},
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    } as any;
+
+    try {
+      errorMiddleware(malformed, req, res, vi.fn());
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.json.mock.calls[0][0].error.code).toBe('INTERNAL_SERVER_ERROR');
     } finally {
       log.mockRestore();
     }

@@ -1,6 +1,53 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { ZodError } from 'zod';
 import { env } from '../config/env.js';
+
+type ValidationIssue = {
+  code: string;
+  path: Array<string | number>;
+  message: string;
+};
+
+const zodIssueCodes = new Set([
+  'custom',
+  'invalid_arguments',
+  'invalid_date',
+  'invalid_enum_value',
+  'invalid_literal',
+  'invalid_return_type',
+  'invalid_string',
+  'invalid_type',
+  'invalid_union',
+  'invalid_union_discriminator',
+  'not_finite',
+  'not_multiple_of',
+  'too_big',
+  'too_small',
+  'unrecognized_keys',
+]);
+
+function isValidationIssue(issue: unknown): issue is ValidationIssue {
+  if (!issue || typeof issue !== 'object' || Array.isArray(issue)) return false;
+  const candidate = issue as Record<string, unknown>;
+  return typeof candidate.code === 'string'
+    && zodIssueCodes.has(candidate.code)
+    && Array.isArray(candidate.path)
+    && candidate.path.every((segment) => typeof segment === 'string' || typeof segment === 'number')
+    && typeof candidate.message === 'string';
+}
+
+/**
+ * Zod may be installed once by the API and again by a workspace package.
+ * Their error constructors differ, so instanceof is not a reliable boundary check.
+ */
+function getZodValidationIssues(error: unknown): ValidationIssue[] | null {
+  if (!(error instanceof Error) || error.name !== 'ZodError') return null;
+
+  const issues = (error as Error & { issues?: unknown }).issues;
+  if (!Array.isArray(issues) || issues.length === 0 || !issues.every(isValidationIssue)) {
+    return null;
+  }
+  return issues;
+}
 
 export class AppError extends Error {
   constructor(
@@ -40,13 +87,14 @@ export function errorMiddleware(
     return;
   }
 
-  if (err instanceof ZodError) {
+  const validationIssues = getZodValidationIssues(err);
+  if (validationIssues) {
     res.status(400).json({
       success: false,
       error: {
         code: 'VALIDATION_ERROR',
         message: 'Input validation failed',
-        details: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        details: validationIssues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
       },
     });
     return;
