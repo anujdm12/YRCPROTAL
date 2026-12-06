@@ -33,10 +33,10 @@ export function BatchesPage() {
 
   const [form, setForm] = useState({
     batchCode: '2028',
-    name: '2028 Admission Batch',
+    name: '2028 Cohort',
     startYear: 2028,
-    endYear: 2031,
-    totalSemesters: 6,
+    endYear: 2030,
+    totalSemesters: 4,
     initialSemesterNumber: 1,
   });
 
@@ -65,6 +65,11 @@ export function BatchesPage() {
   const handleDepartmentChange = (nextDepartmentId: string) => {
     setDepartmentId(nextDepartmentId);
   };
+
+  const initialSemesterOptions = semDefs.filter((semester) => semester.semester_number <= form.totalSemesters);
+  const hasInitialSemesterDefinition = initialSemesterOptions.some(
+    (semester) => semester.semester_number === form.initialSemesterNumber,
+  );
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -347,22 +352,32 @@ export function BatchesPage() {
             </div>
             <div>
               <label className="block text-xs text-zinc-300 mb-1">Total Semesters</label>
-              <input type="number" min={1} max={8} value={form.totalSemesters} onChange={(e) => {
-                const totalSemesters = Number(e.target.value);
+              <input type="number" min={1} max={4} value={form.totalSemesters} onChange={(e) => {
+                const totalSemesters = Math.min(4, Math.max(1, Number(e.target.value) || 1));
                 setForm({ ...form, totalSemesters, initialSemesterNumber: Math.min(form.initialSemesterNumber, totalSemesters) });
               }} className={inputCls} />
             </div>
             <div>
               <label className="block text-xs text-zinc-300 mb-1">Initial Active Semester</label>
-              <select required value={form.initialSemesterNumber} onChange={(e) => setForm({ ...form, initialSemesterNumber: Number(e.target.value) })} className={inputCls} disabled={!semDefs.length}>
-                {!semDefs.length && <option value={form.initialSemesterNumber}>{error ? 'Semester definitions unavailable' : 'Loading semesters…'}</option>}
-                {semDefs.filter((s) => s.semester_number <= form.totalSemesters).map((s) => (
-                  <option key={s.id} value={s.semester_number} className="bg-zinc-900">{s.label ?? `Semester ${s.semester_number}`}</option>
+              <select
+                required
+                value={hasInitialSemesterDefinition ? form.initialSemesterNumber : ''}
+                onChange={(e) => setForm({ ...form, initialSemesterNumber: Number(e.target.value) })}
+                className={inputCls}
+                disabled={!initialSemesterOptions.length}
+              >
+                {!initialSemesterOptions.length && <option value="">No semester definitions available</option>}
+                {initialSemesterOptions.map((semester) => (
+                  <option key={semester.id} value={semester.semester_number} className="bg-zinc-900">
+                    {semester.label ?? `Semester ${semester.semester_number}`}
+                  </option>
                 ))}
               </select>
             </div>
           </div>
-          <button type="submit" className={`${btnPrimaryCls} w-full`}>Create Batch & Semester Timeline</button>
+          <button type="submit" className={`${btnPrimaryCls} w-full`} disabled={!hasInitialSemesterDefinition}>
+            Create Batch & Semester Timeline
+          </button>
         </form>
       </Modal>
 

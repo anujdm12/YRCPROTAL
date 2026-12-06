@@ -93,17 +93,24 @@ batchesRouter.post(
     }
 
     const batchId = await req.db.withTransaction(async (tx) => {
+      const sems = await tx.query<{ id: string; semester_number: number }>(
+        `SELECT id, semester_number FROM semesters WHERE semester_number <= $1 ORDER BY semester_number ASC`,
+        [input.totalSemesters],
+      );
+      if (!sems.rows.some((semester) => semester.semester_number === input.initialSemesterNumber)) {
+        throw new AppError(
+          400,
+          'SEMESTER_DEFINITION_NOT_FOUND',
+          'The selected initial semester has no semester definition.',
+        );
+      }
+
       const batchRes = await tx.query<{ id: string }>(
         `INSERT INTO academic_batches (batch_code, name, start_year, end_year, status, created_by)
          VALUES ($1, $2, $3, $4, 'ACTIVE', $5) RETURNING id`,
         [input.batchCode, input.name, input.startYear, input.endYear, req.authUser!.id],
       );
       const id = batchRes.rows[0].id;
-
-      const sems = await tx.query<{ id: string; semester_number: number }>(
-        `SELECT id, semester_number FROM semesters WHERE semester_number <= $1 ORDER BY semester_number ASC`,
-        [input.totalSemesters],
-      );
 
       for (const s of sems.rows) {
         const isCurrent = s.semester_number === input.initialSemesterNumber;
@@ -296,6 +303,9 @@ batchesRouter.post(
         [input.semesterId],
       );
       if (!definition.rows[0]) throw new AppError(404, 'SEMESTER_NOT_FOUND', 'Semester definition not found.');
+      if (definition.rows[0].semester_number > 4) {
+        throw new AppError(400, 'SEMESTER_LIMIT_REACHED', 'YRC cohorts support a maximum of four semesters.');
+      }
       const duplicate = await tx.query<{ id: string }>(
         'SELECT id FROM batch_semesters WHERE batch_id = $1 AND semester_id = $2',
         [batchId, input.semesterId],

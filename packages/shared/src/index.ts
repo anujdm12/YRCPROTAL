@@ -90,8 +90,8 @@ export const createBatchSchema = z.object({
   name: z.string().trim().min(2).max(100),
   startYear: z.number().int().min(2020).max(2100),
   endYear: z.number().int().min(2020).max(2105),
-  totalSemesters: z.number().int().min(1).max(8).default(4),
-  initialSemesterNumber: z.number().int().min(1).max(8).default(1),
+  totalSemesters: z.number().int().min(1).max(4).default(4),
+  initialSemesterNumber: z.number().int().min(1).max(4).default(1),
 });
 
 export const createEventSchema = z.object({

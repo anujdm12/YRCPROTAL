@@ -121,7 +121,7 @@ export async function seedInstitution(db: DbPool): Promise<{ adminSeedState: 'cr
         );
         const batchId = bRes.rows[0].id;
 
-        for (let num = 1; num <= 6; num++) {
+        for (let num = 1; num <= 4; num++) {
           const semId = semMap.get(num);
           if (!semId) continue;
           const isCurrent = num === b.currentSem;

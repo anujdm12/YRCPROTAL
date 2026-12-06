@@ -821,7 +821,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     const batchRes = await client.get('/api/v1/batches', superAdminToken);
     const semesterDefinitions = batchRes.body.data.semesterDefinitions;
     const upcomingSemesterId = semesterDefinitions.find(
-      (semester: { semester_number: number }) => semester.semester_number === 5,
+      (semester: { semester_number: number }) => semester.semester_number === 4,
     ).id;
     const currentSemesterId = semesterDefinitions.find(
       (semester: { semester_number: number }) => semester.semester_number === 2,
@@ -863,7 +863,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     const savedStatus = await db.query<{ status: string; is_current: boolean }>(
       `SELECT bs.status, bs.is_current FROM batch_semesters bs
        JOIN semesters s ON s.id = bs.semester_id
-       WHERE bs.batch_id = $1 AND s.semester_number = 5`,
+       WHERE bs.batch_id = $1 AND s.semester_number = 4`,
       [batch2027Id],
     );
     expect(savedStatus.rows[0]).toMatchObject({ status: 'UPCOMING', is_current: false });

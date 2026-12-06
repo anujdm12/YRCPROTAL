@@ -15,7 +15,7 @@ The source tree contains 21 page modules, 15 API route modules, and 74 route dec
 |---|---|---|
 | Existing and added automated API tests | **PASS** | 25 tests across 2 files, all pass using in-memory PGlite. Includes auth, RBAC, cross-department scoping, registration, event attendance, eligibility, reports, batch progression, and the semester-status regression case. |
 | Production build | **PASS** | `npm run build` completed; Vite produced the production bundle. |
-| TypeScript checks | **PASS** | `npm run typecheck` completed before the final test-only change; the test suite subsequently transpiled and executed that added test successfully. |
+| TypeScript checks | **PASS** | `npm run typecheck` completed successfully after the follow-up semester changes. |
 | Deployed API health | **FAIL** | Read-only `GET https://yrc-kju.netlify.app/api/v1/health` returned HTTP 503 with `DATABASE_MIGRATIONS_PENDING`. The deployed DB was not queried directly. |
 | Deployed frontend / protected-route refresh | **BLOCKED** | Chrome was open to `/batches`, but browser content capture failed and browser-provider access was unavailable. A separate read-only GET attempt from PowerShell failed at the client layer, so it is not counted as a site failure. |
 | Production login and all-role UI workflows | **BLOCKED** | No role test accounts were provided; no credentials were used. |
@@ -75,3 +75,11 @@ The source tree contains 21 page modules, 15 API route modules, and 74 route dec
 2. Move event files to durable object storage and add a permission-checked retrieval route plus a download/open control; test across separate function invocations.
 3. Run the remaining UI and role checks against a dedicated non-production environment with test accounts and disposable records. Compare report exports and dashboard totals with the fixture database.
 4. Re-run this audit’s blocked checks after the production health endpoint returns 200; do not label the portal production ready until those checks pass.
+
+## Follow-up: four-semester cohort setup from `YRC SYS`
+
+Read the source project documentation and its `yrc.db` database in read-only mode. The database contains four semester definitions (`Semester 1`–`Semester 4`) and 186 student records under `2026 batch`; the cohort notes also specify future `2027 Cohort` and `2028 Cohort` labels. No student names, registration numbers, or other personal records were copied.
+
+The current portal now uses the source project’s four-semester model for newly created batches and added semester slots. The create dialog defaults to the documented next intake, `2028 Cohort`, and Semester 1 is the initial active-semester default. The selector renders four numbered options immediately from the selected total instead of waiting for `/batches` to finish loading. Freshly seeded batch timelines now create four slots. Existing batch history and lifecycle states are not rewritten based on the legacy database because that database does not define the same per-batch `ACTIVE`/`UPCOMING`/`COMPLETED` state model.
+
+Follow-up validation: **25/25 PGlite tests passed**, `npm run build` passed, and `npm run typecheck` passed. The selector is verified by code/build only; browser capture remains unavailable. Creating the batch still requires the API/database to be healthy; the deployed health endpoint remains 503 until its migration issue is addressed.

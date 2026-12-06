@@ -72,7 +72,7 @@ export function SemestersPage() {
 
   const availableDefinitions = (batch: any) => {
     const existingIds = new Set((batch.semesters ?? []).map((semester: any) => semester.semester_id));
-    return semesterDefinitions.filter((semester) => !existingIds.has(semester.id));
+    return semesterDefinitions.filter((semester) => semester.semester_number <= 4 && !existingIds.has(semester.id));
   };
   const batchesWithAvailableSlots = batches.filter((batch) => availableDefinitions(batch).length > 0);
 
