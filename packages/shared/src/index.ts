@@ -67,7 +67,7 @@ export const selfRegisterVolunteerSchema = z.object({
   registrationNumber: z.string().trim().min(4).max(50).regex(/^[A-Za-z0-9_-]+$/, 'Alphanumeric registration number required'),
   departmentId: z.string().uuid('Select a valid department'),
   course: z.string().trim().min(2).max(120),
-  batchId: z.string().uuid('Select a valid academic batch'),
+    batchId: z.string().uuid('Select a valid academic batch').optional(),
   email: z.string().trim().email().refine((email) => email.toLowerCase().endsWith('@kristujayanti.com'), 'Use your KJU university email ending in @kristujayanti.com'),
   mobileNumber: mobileNumberSchema,
   gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
@@ -90,8 +90,8 @@ export const createBatchSchema = z.object({
   name: z.string().trim().min(2).max(100),
   startYear: z.number().int().min(2020).max(2100),
   endYear: z.number().int().min(2020).max(2105),
-  totalSemesters: z.number().int().min(1).max(4).default(4),
-  initialSemesterNumber: z.number().int().min(1).max(4).default(1),
+  totalSemesters: z.literal(6).default(6),
+  initialSemesterNumber: z.number().int().min(1).max(6).default(1),
 });
 
 export const createEventSchema = z.object({
@@ -106,16 +106,9 @@ export const createEventSchema = z.object({
   maxParticipants: z.number().int().positive().nullable().optional(),
   creditsWeight: z.number().int().min(1).max(5).default(1),
   status: z.enum(['DRAFT', 'PUBLISHED']).default('DRAFT'),
+  semesterApplicability: z.enum(['ODD', 'EVEN', 'ALL']),
   participatingDepartmentIds: z.array(z.string().uuid()).default([]),
   coordinatorUserIds: z.array(z.string().uuid()).default([]),
-  batchSemesterMappings: z
-    .array(
-      z.object({
-        batchId: z.string().uuid(),
-        semesterId: z.string().uuid(),
-      }),
-    )
-    .min(1, 'Select at least one batch-semester mapping'),
 });
 
 export const markQrAttendanceSchema = z.object({
@@ -151,8 +144,7 @@ export const creditRequirementSchema = z.object({
         description: z.string().trim().min(3).max(300),
       }),
     )
-    .optional()
-    .default([]),
+    .optional(),
 });
 
 export const createAnnouncementSchema = z.object({

@@ -121,7 +121,7 @@ export async function seedInstitution(db: DbPool): Promise<{ adminSeedState: 'cr
         );
         const batchId = bRes.rows[0].id;
 
-        for (let num = 1; num <= 4; num++) {
+        for (let num = 1; num <= 6; num++) {
           const semId = semMap.get(num);
           if (!semId) continue;
           const isCurrent = num === b.currentSem;
@@ -133,14 +133,12 @@ export async function seedInstitution(db: DbPool): Promise<{ adminSeedState: 'cr
              RETURNING id`,
             [batchId, semId, `${acadYearStart}-${acadYearStart + 1}`, isCurrent, status],
           );
-          if (isCurrent) {
-            await tx.query(
-              `INSERT INTO credit_requirements (name, batch_id, semester_id, batch_semester_id, min_approved_activities, require_icrc_certificate, is_default, is_active, created_by)
-               VALUES ($1, $2, $3, $4, 2, TRUE, TRUE, TRUE, $5)
-               ON CONFLICT (batch_semester_id) DO NOTHING`,
-              [`${b.name} — Sem ${num} Credit Policy`, batchId, semId, bsRes.rows[0].id, adminId],
-            );
-          }
+          await tx.query(
+            `INSERT INTO credit_requirements (name, batch_id, semester_id, batch_semester_id, min_approved_activities, require_icrc_certificate, is_default, is_active, created_by)
+             VALUES ($1, $2, $3, $4, 2, TRUE, TRUE, TRUE, $5)
+             ON CONFLICT (batch_semester_id) DO NOTHING`,
+            [`${b.name} — Sem ${num} Credit Policy`, batchId, semId, bsRes.rows[0].id, adminId],
+          );
         }
       }
     }

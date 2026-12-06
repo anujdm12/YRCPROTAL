@@ -305,9 +305,14 @@ export async function recalculateBatchSemesterEligibility(
   batchSemesterId: string,
 ): Promise<number> {
   const vols = await db.query<{ volunteer_id: string }>(
-    `SELECT DISTINCT ae.volunteer_id
+    `SELECT ae.volunteer_id
      FROM academic_enrollments ae
-     WHERE ae.batch_semester_id = $1`,
+     WHERE ae.batch_semester_id = $1
+     UNION
+     SELECT v.id AS volunteer_id
+     FROM volunteers v
+     JOIN batch_semesters bs ON bs.batch_id = v.batch_id
+     WHERE bs.id = $1`,
     [batchSemesterId],
   );
   for (const row of vols.rows) {
@@ -325,7 +330,12 @@ export async function snapshotBatchSemesterEligibility(
   reason: string,
 ): Promise<number> {
   const vols = await db.query<{ volunteer_id: string }>(
-    `SELECT DISTINCT volunteer_id FROM academic_enrollments WHERE batch_semester_id = $1`,
+    `SELECT volunteer_id FROM academic_enrollments WHERE batch_semester_id = $1
+     UNION
+     SELECT v.id AS volunteer_id
+     FROM volunteers v
+     JOIN batch_semesters bs ON bs.batch_id = v.batch_id
+     WHERE bs.id = $1`,
     [batchSemesterId],
   );
   for (const v of vols.rows) {
@@ -351,4 +361,61 @@ export async function snapshotBatchSemesterEligibility(
     );
   }
   return vols.rows.length;
+}
+
+/** Backfills a historical snapshot once without replacing any authorized or prior snapshot. */
+export async function snapshotVolunteerSemesterEligibilityIfMissing(
+  db: DbClient,
+  volunteerId: string,
+  batchSemesterId: string,
+  reason: string,
+): Promise<boolean> {
+  const existing = await db.query<{ id: string }>(
+    `SELECT id FROM eligibility_records
+     WHERE volunteer_id = $1 AND batch_semester_id = $2 AND is_snapshot = TRUE
+     LIMIT 1`,
+    [volunteerId, batchSemesterId],
+  );
+  if (existing.rows[0]) return false;
+
+  await createVolunteerSemesterEligibilitySnapshot(db, volunteerId, batchSemesterId, reason);
+  return true;
+}
+
+/** Records another closure snapshot while preserving any earlier snapshots. */
+export async function snapshotVolunteerSemesterEligibility(
+  db: DbClient,
+  volunteerId: string,
+  batchSemesterId: string,
+  reason: string,
+): Promise<void> {
+  await createVolunteerSemesterEligibilitySnapshot(db, volunteerId, batchSemesterId, reason);
+}
+
+async function createVolunteerSemesterEligibilitySnapshot(
+  db: DbClient,
+  volunteerId: string,
+  batchSemesterId: string,
+  reason: string,
+): Promise<void> {
+  const calc = await recalculateVolunteerEligibility(db, volunteerId, batchSemesterId);
+  await db.query(
+    `INSERT INTO eligibility_records (
+      volunteer_id, batch_semester_id, requirement_id, status,
+      activities_completed, activities_required, certificate_completed,
+      certificate_required, breakdown_json, is_snapshot, snapshot_reason
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, TRUE, $10)`,
+    [
+      calc.volunteerId,
+      calc.batchSemesterId,
+      calc.requirementId,
+      calc.status,
+      calc.breakdown.activitiesCompleted,
+      calc.breakdown.activitiesRequired,
+      calc.breakdown.certificateCompleted,
+      calc.breakdown.certificateRequired,
+      JSON.stringify(calc.breakdown),
+      reason,
+    ],
+  );
 }

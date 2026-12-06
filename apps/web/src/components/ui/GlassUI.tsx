@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { X } from 'lucide-react';
 
 export function KjuLogo({ size = 34, className = '' }: { size?: number; className?: string }) {
@@ -162,38 +162,51 @@ export function Modal({
   children: React.ReactNode;
   maxWidth?: string;
 }) {
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
+  const titleId = React.useId();
+
+  React.useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    else if (!open && dialog.open) dialog.close();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, [open]);
+
   return (
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 m-0 open:flex h-full w-full max-h-none max-w-none items-center justify-center overflow-visible bg-transparent p-4 text-inherit backdrop:bg-black/75 backdrop:backdrop-blur-sm"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        className={`relative w-full ${maxWidth} glass-mirror modal-surface rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto`}
+      >
+        <div className="flex items-center justify-between pb-4 mb-4 border-b border-white/10">
+          <h2 id={titleId} className="text-lg font-bold font-display text-white">{title}</h2>
+          <button
+            type="button"
+            aria-label="Close dialog"
             onClick={onClose}
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm"
-          />
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 10 }}
-            className={`relative z-10 w-full ${maxWidth} glass-mirror modal-surface rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto`}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
           >
-            <div className="flex items-center justify-between pb-4 mb-4 border-b border-white/10">
-              <h2 className="text-lg font-bold font-display text-white">{title}</h2>
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {children}
-          </motion.div>
+            <X className="w-4 h-4" />
+          </button>
         </div>
-      )}
-    </AnimatePresence>
+        {children}
+      </motion.div>
+    </dialog>
   );
 }
 

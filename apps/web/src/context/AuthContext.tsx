@@ -91,7 +91,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     termsAccepted,
     ...payload
   }: Record<string, unknown> & { confirmPassword: string; termsAccepted: boolean }) => {
-    await api.post('/auth/register', { ...payload, confirmPassword, termsAccepted });
+    const registrationPayload: Record<string, unknown> = { ...payload, confirmPassword, termsAccepted };
+    if (registrationPayload.batchId === '') delete registrationPayload.batchId;
+    await api.post('/auth/register', registrationPayload);
   };
 
   const logout = async () => {

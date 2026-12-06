@@ -2,7 +2,10 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { getDb, type DbPool } from './client.js';
-import { recalculateVolunteerEligibility } from '../services/eligibility.service.js';
+import {
+  recalculateVolunteerEligibility,
+  snapshotVolunteerSemesterEligibilityIfMissing,
+} from '../services/eligibility.service.js';
 
 export function getMigrationsDir(): string {
   const candidates = [
@@ -42,6 +45,40 @@ export async function runMigrations(db: DbPool, migrationsDir = getMigrationsDir
         );
         for (const record of liveRecords.rows) {
           await recalculateVolunteerEligibility(tx, record.volunteer_id, record.batch_semester_id);
+        }
+      }
+      if (file === '010_six_semester_academic_management.sql') {
+        const records = await tx.query<{
+          volunteer_id: string;
+          batch_semester_id: string;
+          semester_status: string;
+        }>(
+          `SELECT v.id AS volunteer_id, bs.id AS batch_semester_id, bs.status AS semester_status
+           FROM volunteers v
+           JOIN batch_semesters bs ON bs.batch_id = v.batch_id
+           JOIN semesters s ON s.id = bs.semester_id
+           WHERE s.semester_number BETWEEN 1 AND 6
+             AND (bs.status <> 'COMPLETED' OR EXISTS (
+               SELECT 1 FROM academic_enrollments ae
+               WHERE ae.volunteer_id = v.id AND ae.batch_semester_id = bs.id
+                 AND ae.status IN ('ENROLLED', 'COMPLETED')
+             ))
+           ORDER BY v.id, s.semester_number`,
+        );
+        for (const record of records.rows) {
+          if (record.semester_status === 'COMPLETED') {
+            const snapshotted = await snapshotVolunteerSemesterEligibilityIfMissing(
+              tx,
+              record.volunteer_id,
+              record.batch_semester_id,
+              'Six-semester academic structure migration',
+            );
+            if (!snapshotted) {
+              await recalculateVolunteerEligibility(tx, record.volunteer_id, record.batch_semester_id);
+            }
+          } else {
+            await recalculateVolunteerEligibility(tx, record.volunteer_id, record.batch_semester_id);
+          }
         }
       }
       await tx.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [file]);

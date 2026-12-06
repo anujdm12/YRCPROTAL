@@ -16,6 +16,7 @@ import {
   verifyRefreshToken,
 } from '../utils/crypto.js';
 import { AppError, asyncHandler } from '../utils/errors.js';
+import { resolveCurrentBatchSemester } from '../services/academic.service.js';
 
 export const authRouter = Router();
 
@@ -42,7 +43,7 @@ authRouter.get(
     const [depts, batches] = await Promise.all([
       req.db.query(`SELECT id, code, name FROM departments WHERE status = 'ACTIVE' ORDER BY name ASC`),
       req.db.query(
-        `SELECT ab.id, ab.batch_code, ab.name, bs.id AS current_batch_semester_id,
+        `SELECT ab.id, ab.batch_code, ab.name, ab.start_year, bs.id AS current_batch_semester_id,
                 s.id AS current_semester_id, s.label AS current_semester_label
          FROM academic_batches ab
          LEFT JOIN batch_semesters bs ON bs.batch_id = ab.id AND bs.is_current = TRUE
@@ -153,15 +154,8 @@ authRouter.post(
       );
       if (!deptCheck.rows[0]) throw new AppError(400, 'INVALID_DEPARTMENT', 'Selected department is invalid or inactive.');
 
-      const bsRes = await tx.query<{ id: string; semester_id: string }>(
-        `SELECT bs.id, bs.semester_id
-         FROM batch_semesters bs
-         JOIN academic_batches ab ON ab.id = bs.batch_id
-         WHERE ab.id = $1 AND bs.is_current = TRUE AND ab.status IN ('ACTIVE', 'UPCOMING')
-         LIMIT 1`,
-        [input.batchId],
-      );
-      if (!bsRes.rows[0]) {
+      const currentBatchSemester = await resolveCurrentBatchSemester(tx, regNo, input.batchId);
+      if (!currentBatchSemester) {
         throw new AppError(400, 'INVALID_BATCH', 'Selected academic batch does not have an active semester.');
       }
 
@@ -200,8 +194,8 @@ authRouter.post(
           regNo,
           input.departmentId,
           input.course,
-          input.batchId,
-          bsRes.rows[0].id,
+          currentBatchSemester.batch_id,
+          currentBatchSemester.batch_semester_id,
           email,
           mobileNumber,
           passwordHash,
@@ -218,7 +212,7 @@ authRouter.post(
         action: 'VOLUNTEER_APPLICATION_SUBMITTED',
         entityType: 'volunteer_application',
         entityId: id,
-        metadata: { registrationNumber: regNo, departmentId: input.departmentId, batchId: input.batchId },
+        metadata: { registrationNumber: regNo, departmentId: input.departmentId, batchId: currentBatchSemester.batch_id },
         req,
       });
       return id;

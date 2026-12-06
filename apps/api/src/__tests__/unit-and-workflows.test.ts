@@ -194,7 +194,7 @@ describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligib
             categoryId: (await client.get('/api/v1/events/categories', superAdminToken)).body.data[0].id,
             eventDate: new Date().toISOString(),
             location: 'KJU',
-            batchSemesterMappings: [],
+            semesterApplicability: 'ALL',
           },
           leaderToken,
         )
@@ -260,6 +260,75 @@ describe('YRC SYS 2.0 — Security Unit Tests, Role Matrix & Configurable Eligib
 
     const after = await client.get('/api/v1/eligibility/my-status', volToken);
     expect(after.body.data.currentSemester.status).toBe('ELIGIBLE');
+
+    const volunteer = await db.query<{ id: string }>(
+      `SELECT id FROM volunteers WHERE LOWER(email) = LOWER($1)`,
+      ['meera.27blsc010@kristujayanti.com'],
+    );
+    const semester2 = batch2027.semesters.find((semester: { semester_number: number }) => semester.semester_number === 2);
+    const semester2Enrollment = await db.query(
+      `SELECT id FROM academic_enrollments WHERE volunteer_id = $1 AND batch_semester_id = $2`,
+      [volunteer.rows[0].id, semester2.id],
+    );
+    expect(semester2Enrollment.rows).toHaveLength(0);
+    const nonCurrentPolicy = await client.post('/api/v1/eligibility/requirements', {
+      name: '2027 Sem 2 Policy',
+      batchSemesterId: semester2.id,
+      minApprovedActivities: 5,
+      requireIcrcCertificate: true,
+    }, superAdminToken);
+    expect(nonCurrentPolicy.status).toBe(200);
+    expect(nonCurrentPolicy.body.data.recalculatedCount).toBe(1);
+    const nonCurrentEligibility = await db.query<{ requirement_id: string }>(
+      `SELECT requirement_id FROM eligibility_records
+       WHERE volunteer_id = $1 AND batch_semester_id = $2 AND is_snapshot = FALSE`,
+      [volunteer.rows[0].id, semester2.id],
+    );
+    expect(nonCurrentEligibility.rows[0].requirement_id).toBe(nonCurrentPolicy.body.data.requirementId);
+
+    const category = await db.query<{ id: string }>('SELECT id FROM event_categories LIMIT 1');
+    const rules = [{
+      ruleType: 'REQUIRED_CATEGORY',
+      categoryId: category.rows[0].id,
+      thresholdValue: 1,
+      description: 'Complete one activity in the configured category',
+    }];
+    const configuredRules = await client.post('/api/v1/eligibility/requirements', {
+      name: '2027 Sem 1 Custom Policy',
+      batchSemesterId: batch2027.currentSemester.id,
+      minApprovedActivities: 0,
+      requireIcrcCertificate: false,
+      rules,
+    }, superAdminToken);
+    expect(configuredRules.status).toBe(200);
+    const omitRules = await client.post('/api/v1/eligibility/requirements', {
+      name: '2027 Sem 1 Preserved Policy',
+      batchSemesterId: batch2027.currentSemester.id,
+      minApprovedActivities: 1,
+      requireIcrcCertificate: false,
+    }, superAdminToken);
+    expect(omitRules.status).toBe(200);
+    const preservedRules = await db.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM credit_requirement_rules
+       WHERE requirement_id = $1`,
+      [configuredRules.body.data.requirementId],
+    );
+    expect(Number(preservedRules.rows[0].count)).toBe(1);
+
+    const clearRules = await client.post('/api/v1/eligibility/requirements', {
+      name: '2027 Sem 1 Cleared Policy',
+      batchSemesterId: batch2027.currentSemester.id,
+      minApprovedActivities: 1,
+      requireIcrcCertificate: false,
+      rules: [],
+    }, superAdminToken);
+    expect(clearRules.status).toBe(200);
+    const clearedRules = await db.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM credit_requirement_rules
+       WHERE requirement_id = $1`,
+      [clearRules.body.data.requirementId],
+    );
+    expect(Number(clearedRules.rows[0].count)).toBe(0);
   });
 
   it('5. Announcements scheduling, expiry, and read/unread tracking', async () => {

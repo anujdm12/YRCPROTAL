@@ -11,7 +11,7 @@ import { SearchablePicker } from '../components/ui/SearchablePicker';
 interface RegOptions {
   allowSelfRegistration: boolean;
   departments: Array<{ id: string; code: string; name: string }>;
-  batches: Array<{ id: string; batch_code: string; name: string; current_semester_label: string | null }>;
+  batches: Array<{ id: string; batch_code: string; name: string; start_year: number; current_semester_label: string | null }>;
 }
 
 export function RegisterPage() {
@@ -22,6 +22,7 @@ export function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [manualBatchId, setManualBatchId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     fullName: '',
@@ -47,8 +48,9 @@ export function RegisterPage() {
       setForm((f) => ({
         ...f,
         departmentId: data.departments[0]?.id ?? '',
-        batchId: data.batches[0]?.id ?? '',
+        batchId: '',
       }));
+      setManualBatchId(null);
     } catch (err) {
       setError(err instanceof ApiError
         ? err.message
@@ -65,7 +67,7 @@ export function RegisterPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await register(form);
+      await register({ ...form, batchId: form.batchId || undefined });
       setSubmitted(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Registration failed.');
@@ -73,6 +75,16 @@ export function RegisterPage() {
       setSubmitting(false);
     }
   };
+
+  const inferBatch = (normalizedRegistrationNumber: string) => {
+    const fourDigitYear = normalizedRegistrationNumber.match(/^(20\d{2})/)?.[1];
+    const twoDigitYear = normalizedRegistrationNumber.match(/^(\d{2})(?=[A-Z])/)?.[1];
+    const year = fourDigitYear ?? (twoDigitYear ? `20${twoDigitYear}` : '');
+    if (!year) return null;
+    const matches = options?.batches.filter((batch) => String(batch.start_year) === year || batch.batch_code === year) ?? [];
+    return matches.length === 1 ? matches[0] : null;
+  };
+  const inferredBatch = inferBatch(form.registrationNumber.trim().toUpperCase());
 
   return (
     <div className="auth-stage min-h-screen flex items-center justify-center p-4 py-10">
@@ -148,7 +160,11 @@ export function RegisterPage() {
                 <input
                   required
                   value={form.registrationNumber}
-                  onChange={(e) => setForm({ ...form, registrationNumber: e.target.value.toUpperCase() })}
+                  onChange={(e) => {
+                    const registrationNumber = e.target.value.trim().toUpperCase();
+                    const detected = inferBatch(registrationNumber);
+                    setForm({ ...form, registrationNumber, batchId: manualBatchId ?? detected?.id ?? '' });
+                  }}
                   placeholder="e.g. 26BCAA101"
                   className={`${inputCls} font-mono uppercase`}
                 />
@@ -181,13 +197,17 @@ export function RegisterPage() {
                     id: batch.id,
                     label: batch.name,
                     detail: batch.current_semester_label ?? undefined,
-                    keywords: `${batch.batch_code} ${batch.current_semester_label ?? ''}`,
+                    keywords: `${batch.batch_code} ${batch.start_year} ${batch.current_semester_label ?? ''}`,
                   }))}
                   value={form.batchId}
-                  onChange={(batchId) => setForm({ ...form, batchId })}
+                  onChange={(batchId) => {
+                    setManualBatchId(batchId || null);
+                    setForm({ ...form, batchId });
+                  }}
                   placeholder="Type or choose an academic batch"
                   ariaLabel="Academic batch"
                 />
+                <p className="mt-1.5 text-[10px] text-zinc-500">{inferredBatch ? `Detected ${inferredBatch.name} from your registration number. You can correct it if needed.` : 'We will identify your admission batch from your registration number when possible.'}</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Gender</label>

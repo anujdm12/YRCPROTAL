@@ -48,7 +48,6 @@ const QrScannerPage = lazy(() => import('./pages/QrScannerPage').then((m) => ({ 
 const RegisterPage = lazy(() => import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })));
 const RegistrationStatusPage = lazy(() => import('./pages/RegistrationStatusPage').then((m) => ({ default: m.RegistrationStatusPage })));
 const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
-const SemestersPage = lazy(() => import('./pages/SemestersPage').then((m) => ({ default: m.SemestersPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
 const PasswordResetsPage = lazy(() => import('./pages/PasswordResetsPage').then((m) => ({ default: m.PasswordResetsPage })));
@@ -134,22 +133,9 @@ export function App() {
                 </ProtectedRoute>
               }
             />
-            <Route
-              path="batches"
-              element={
-                <ProtectedRoute superAdminOnly>
-                  <BatchesPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="semesters"
-              element={
-                <ProtectedRoute requiredPermission={[PERMISSIONS.BATCHES_MANAGE, PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES]}>
-                  <SemestersPage />
-                </ProtectedRoute>
-              }
-            />
+            <Route path="academic" element={<ProtectedRoute requiredPermission={[PERMISSIONS.BATCHES_MANAGE, PERMISSIONS.VOLUNTEERS_VIEW_ALL, PERMISSIONS.VOLUNTEERS_VIEW_DEPT, PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES]}><BatchesPage /></ProtectedRoute>} />
+            <Route path="batches" element={<Navigate to="/academic" replace />} />
+            <Route path="semesters" element={<Navigate to="/academic" replace />} />
             <Route path="events" element={<EventsPage />} />
             <Route path="events/:id" element={<EventDetailsPage />} />
             <Route path="attendance" element={<AttendancePage />} />

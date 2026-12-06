@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Award, CheckCircle2, Download, FileSpreadsheet, FileUp, FilterX, Search, XCircle } from 'lucide-react';
 import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
@@ -26,6 +27,7 @@ type SemesterReport = {
 };
 
 export function EligibilityPage() {
+  const [searchParams] = useSearchParams();
   const { user, hasPermission } = useAuth();
   const isVolunteer = user?.role === ROLES.VOLUNTEER;
 
@@ -57,6 +59,8 @@ export function EligibilityPage() {
     () => (reportOptions?.slots ?? []).filter((slot) => slot.semester_id === semesterId),
     [reportOptions, semesterId],
   );
+  const requestedSemesterId = searchParams.get('semesterId') ?? '';
+  const requestedBatchId = searchParams.get('batchId') ?? '';
 
   const load = () => {
     api.get<any[]>('/certificates').then(setCertificates);
@@ -78,11 +82,23 @@ export function EligibilityPage() {
       .then((options) => {
         if (!active) return;
         setReportOptions(options);
-        setSemesterId((current) => current || options.semesters[0]?.id || '');
       })
       .catch((err) => active && setReportError(err instanceof ApiError ? err.message : 'Could not load semester report filters.'));
     return () => { active = false; };
   }, [canViewReport]);
+
+  useEffect(() => {
+    if (!reportOptions) return;
+    const semesterIsAvailable = reportOptions.semesters.some((semester) => semester.id === requestedSemesterId);
+    const nextSemesterId = semesterIsAvailable
+      ? requestedSemesterId
+      : reportOptions.semesters[0]?.id ?? '';
+    const batchHasSemesterSlot = requestedBatchId && reportOptions.slots.some(
+      (slot) => slot.batch_id === requestedBatchId && slot.semester_id === nextSemesterId,
+    );
+    setSemesterId(nextSemesterId);
+    setBatchId(batchHasSemesterSlot ? requestedBatchId : '');
+  }, [reportOptions, requestedSemesterId, requestedBatchId]);
 
   useEffect(() => {
     if (!canViewReport || !semesterId) {

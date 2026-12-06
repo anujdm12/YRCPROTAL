@@ -111,6 +111,7 @@ export function EventDetailsPage() {
         <GlassCard className="lg:col-span-2 space-y-4">
           <div className="flex items-center gap-2">
             <StatusBadge status={event.status} />
+            <StatusBadge status={event.semester_applicability === 'CUSTOM' ? 'LEGACY_MAPPING' : `${event.semester_applicability}_SEMESTER`} />
             {event.is_compulsory && <StatusBadge status="COMPULSORY" />}
           </div>
           <p className="text-sm text-zinc-200 leading-relaxed">{event.description}</p>
@@ -126,7 +127,7 @@ export function EventDetailsPage() {
           </div>
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-2">
-              Batch-Relative Semester Credit Mapping
+              Applicable Batch Semesters (fixed when the event was assigned)
             </p>
             <div className="flex flex-wrap gap-2">
               {batchSemesterMappings.map((m: any) => (

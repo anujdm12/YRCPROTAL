@@ -29,21 +29,20 @@ eligibilityRouter.get(
     const scope = isSuperAdmin(user) ? null : user.departmentIds;
     const batches = await req.db.query(
       `SELECT DISTINCT ab.id, ab.batch_code, ab.name
-       FROM batch_semesters bs
-       JOIN academic_batches ab ON ab.id = bs.batch_id
-       JOIN academic_enrollments ae ON ae.batch_semester_id = bs.id
-       JOIN volunteers v ON v.id = ae.volunteer_id
-       WHERE ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
+       FROM academic_batches ab
+       WHERE EXISTS (SELECT 1 FROM volunteers v WHERE (v.batch_id = ab.id OR EXISTS (
+           SELECT 1 FROM academic_enrollments ae WHERE ae.volunteer_id = v.id AND ae.batch_id = ab.id
+         )) AND ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[])))
        ORDER BY ab.batch_code DESC`,
       [scope],
     );
     const semesters = await req.db.query(
-      `SELECT DISTINCT s.id, s.label, s.semester_number
-       FROM batch_semesters bs
-       JOIN semesters s ON s.id = bs.semester_id
-       JOIN academic_enrollments ae ON ae.batch_semester_id = bs.id
-       JOIN volunteers v ON v.id = ae.volunteer_id
-       WHERE ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
+      `SELECT s.id, s.label, s.semester_number FROM semesters s
+       WHERE s.semester_number BETWEEN 1 AND 6
+         AND EXISTS (SELECT 1 FROM academic_batches ab JOIN volunteers v ON (v.batch_id = ab.id OR EXISTS (
+           SELECT 1 FROM academic_enrollments ae WHERE ae.volunteer_id = v.id AND ae.batch_id = ab.id
+         ))
+           WHERE ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[])))
        ORDER BY s.semester_number`,
       [scope],
     );
@@ -60,9 +59,10 @@ eligibilityRouter.get(
        FROM batch_semesters bs
        JOIN academic_batches ab ON ab.id = bs.batch_id
        JOIN semesters s ON s.id = bs.semester_id
-       WHERE EXISTS (
-         SELECT 1 FROM academic_enrollments ae JOIN volunteers v ON v.id = ae.volunteer_id
-         WHERE ae.batch_semester_id = bs.id
+       WHERE s.semester_number BETWEEN 1 AND 6 AND EXISTS (
+         SELECT 1 FROM volunteers v WHERE (v.batch_id = bs.batch_id OR EXISTS (
+           SELECT 1 FROM academic_enrollments ae WHERE ae.volunteer_id = v.id AND ae.batch_semester_id = bs.id
+         ))
            AND ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
        )
        ORDER BY s.semester_number, ab.batch_code`,
@@ -98,23 +98,29 @@ eligibilityRouter.get(
     }
     const params: unknown[] = [semesterId, scopedDepartmentIds, batchId ?? null, search ? `%${search}%` : null];
     const fetchRows = () => req.db.query<any>(
-      `SELECT ae.volunteer_id, ae.batch_semester_id, v.full_name, v.registration_number,
+      `SELECT v.id AS volunteer_id, bs.id AS batch_semester_id, v.full_name, v.registration_number,
               v.account_status, d.id AS department_id, d.name AS department_name,
               ab.id AS batch_id, ab.batch_code, bs.academic_year,
               s.id AS semester_id, s.label AS semester_label, s.semester_number,
               er.id AS eligibility_record_id, er.status AS eligibility_status,
               er.activities_completed, er.activities_required, er.certificate_completed,
               er.calculated_at, er.is_snapshot, er.breakdown_json
-       FROM academic_enrollments ae
-       JOIN batch_semesters bs ON bs.id = ae.batch_semester_id
+       FROM batch_semesters bs
        JOIN semesters s ON s.id = bs.semester_id
        JOIN academic_batches ab ON ab.id = bs.batch_id
-       JOIN volunteers v ON v.id = ae.volunteer_id
+       JOIN volunteers v ON (
+         EXISTS (
+           SELECT 1 FROM academic_enrollments historical
+           WHERE historical.volunteer_id = v.id AND historical.batch_semester_id = bs.id
+             AND historical.status IN ('ENROLLED', 'COMPLETED')
+         )
+         OR (bs.is_current = TRUE AND v.batch_id = bs.batch_id)
+       )
        JOIN departments d ON d.id = v.department_id
        LEFT JOIN LATERAL (
          SELECT candidate.* FROM eligibility_records candidate
-         WHERE candidate.volunteer_id = ae.volunteer_id
-           AND candidate.batch_semester_id = ae.batch_semester_id
+         WHERE candidate.volunteer_id = v.id
+           AND candidate.batch_semester_id = bs.id
          ORDER BY CASE WHEN bs.is_current THEN candidate.is_snapshot ELSE NOT candidate.is_snapshot END,
                   candidate.calculated_at DESC
          LIMIT 1
@@ -354,21 +360,16 @@ eligibilityRouter.post(
       );
       const reqId = upsert.rows[0].id;
 
-      await tx.query(`DELETE FROM credit_requirement_rules WHERE requirement_id = $1`, [reqId]);
-      for (const rule of input.rules) {
-        await tx.query(
-          `INSERT INTO credit_requirement_rules (
-             requirement_id, rule_type, category_id, certificate_type, threshold_value, description
-           ) VALUES ($1, $2, $3, $4, $5, $6)`,
-          [
-            reqId,
-            rule.ruleType,
-            rule.categoryId ?? null,
-            rule.certificateType ?? null,
-            rule.thresholdValue,
-            rule.description,
-          ],
-        );
+      if (input.rules !== undefined) {
+        await tx.query(`DELETE FROM credit_requirement_rules WHERE requirement_id = $1`, [reqId]);
+        for (const rule of input.rules) {
+          await tx.query(
+            `INSERT INTO credit_requirement_rules (
+               requirement_id, rule_type, category_id, certificate_type, threshold_value, description
+             ) VALUES ($1, $2, $3, $4, $5, $6)`,
+            [reqId, rule.ruleType, rule.categoryId ?? null, rule.certificateType ?? null, rule.thresholdValue, rule.description],
+          );
+        }
       }
 
       const recalculatedCount = await recalculateBatchSemesterEligibility(tx, input.batchSemesterId);

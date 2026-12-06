@@ -9,7 +9,8 @@ import {
   requireAuth,
 } from '../middleware/auth.js';
 import { memoryUpload, verifyMagicBytes } from '../middleware/upload.js';
-import { recalculateVolunteerEligibility } from '../services/eligibility.service.js';
+import { initializeVolunteerSemesterEligibility, resolveCurrentBatchSemester } from '../services/academic.service.js';
+import { snapshotVolunteerSemesterEligibility } from '../services/eligibility.service.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { generateQrToken, hashPassword } from '../utils/crypto.js';
 import { AppError, asyncHandler } from '../utils/errors.js';
@@ -322,7 +323,7 @@ volunteersRouter.post(
            VALUES ($1, $2, $3, $4, 'ENROLLED')`,
           [volunteer.rows[0].id, application.batch_id, semester.rows[0].semester_id, semester.rows[0].id],
         );
-        await recalculateVolunteerEligibility(tx, volunteer.rows[0].id, semester.rows[0].id);
+        await initializeVolunteerSemesterEligibility(tx, volunteer.rows[0].id, application.batch_id);
         await tx.query(
           `UPDATE volunteer_applications SET status = 'APPROVED', volunteer_id = $1,
              rejection_reason = '', reviewed_by = $2, reviewed_at = NOW(), updated_at = NOW() WHERE id = $3`,
@@ -360,8 +361,7 @@ volunteersRouter.post(
         registrationNumber: z.string().trim().min(4).max(50).regex(/^[A-Za-z0-9_-]+$/),
         departmentId: z.string().uuid(),
         course: z.string().trim().min(2).max(120),
-        batchId: z.string().uuid(),
-        semesterId: z.string().uuid().optional(),
+        batchId: z.string().uuid().optional(),
         email: z.string().trim().email(),
         mobileNumber: z.string().trim().min(1).max(60),
         gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
@@ -400,19 +400,23 @@ volunteersRouter.post(
         ROLES.VOLUNTEER,
       ]);
 
-      const bsRes = input.semesterId
-        ? await tx.query<{ id: string; semester_id: string }>(
-            `SELECT id, semester_id FROM batch_semesters WHERE batch_id = $1 AND semester_id = $2 LIMIT 1`,
-            [input.batchId, input.semesterId],
-          )
-        : await tx.query<{ id: string; semester_id: string }>(
-            `SELECT id, semester_id FROM batch_semesters WHERE batch_id = $1 AND is_current = TRUE LIMIT 1`,
-            [input.batchId],
-          );
+      const batchCandidate = await resolveCurrentBatchSemester(tx, input.batchId ? '' : regNo, input.batchId);
 
-      if (!bsRes.rows[0]) {
+      if (!batchCandidate) {
         throw new AppError(400, 'INVALID_BATCH_SEMESTER', 'No matching batch semester found.');
       }
+      const lockedBatch = await tx.query<{ id: string; status: string }>(
+        'SELECT id, status FROM academic_batches WHERE id = $1 FOR UPDATE',
+        [batchCandidate.batch_id],
+      );
+      if (!lockedBatch.rows[0] || !['ACTIVE', 'UPCOMING'].includes(lockedBatch.rows[0].status)) {
+        throw new AppError(400, 'INVALID_BATCH_SEMESTER', 'No matching batch semester found.');
+      }
+      const selectedSemester = await resolveCurrentBatchSemester(tx, '', batchCandidate.batch_id);
+      if (!selectedSemester) {
+        throw new AppError(400, 'INVALID_BATCH_SEMESTER', 'No matching batch semester found.');
+      }
+      const resolvedBatchId = selectedSemester.batch_id;
 
       const passwordHash = await hashPassword(input.password);
       const userRes = await tx.query<{ id: string }>(
@@ -434,8 +438,8 @@ volunteersRouter.post(
           regNo,
           input.departmentId,
           input.course,
-          input.batchId,
-          bsRes.rows[0].semester_id,
+          resolvedBatchId,
+          selectedSemester.semester_id,
           email,
           mobileNumber,
           input.gender ?? null,
@@ -446,10 +450,10 @@ volunteersRouter.post(
       await tx.query(
         `INSERT INTO academic_enrollments (volunteer_id, batch_id, semester_id, batch_semester_id, status)
          VALUES ($1, $2, $3, $4, 'ENROLLED')`,
-        [volRes.rows[0].id, input.batchId, bsRes.rows[0].semester_id, bsRes.rows[0].id],
+        [volRes.rows[0].id, resolvedBatchId, selectedSemester.semester_id, selectedSemester.batch_semester_id],
       );
 
-      await recalculateVolunteerEligibility(tx, volRes.rows[0].id, bsRes.rows[0].id);
+      await initializeVolunteerSemesterEligibility(tx, volRes.rows[0].id, resolvedBatchId);
 
       await recordAuditLog(tx, {
         actorUserId: req.authUser!.id,
@@ -487,10 +491,8 @@ volunteersRouter.post(
 
     const [deptsRes, batchesRes, roleRes] = await Promise.all([
       req.db.query<{ id: string; code: string; name: string }>(`SELECT id, code, name FROM departments`),
-      req.db.query<{ id: string; batch_code: string; bs_id: string; semester_id: string }>(
-        `SELECT ab.id, ab.batch_code, bs.id AS bs_id, bs.semester_id
-         FROM academic_batches ab
-         JOIN batch_semesters bs ON bs.batch_id = ab.id AND bs.is_current = TRUE`,
+      req.db.query<{ id: string; batch_code: string }>(
+        `SELECT id, batch_code FROM academic_batches WHERE status IN ('ACTIVE', 'UPCOMING')`,
       ),
       req.db.query<{ id: string }>(`SELECT id FROM roles WHERE code = $1`, [ROLES.VOLUNTEER]),
     ]);
@@ -500,7 +502,7 @@ volunteersRouter.post(
       deptByCodeOrName.set(d.code.toUpperCase(), d.id);
       deptByCodeOrName.set(d.name.toUpperCase(), d.id);
     }
-    const batchByCode = new Map(batchesRes.rows.map((b) => [b.batch_code.toUpperCase(), b]));
+    const batchByCode = new Map(batchesRes.rows.map((batch) => [batch.batch_code.toUpperCase(), batch.id]));
     const volunteerRoleId = roleRes.rows[0].id;
 
     let imported = 0;
@@ -522,23 +524,50 @@ volunteersRouter.post(
         ? genderRaw
         : null;
 
-      const departmentId = deptByCodeOrName.get(deptKey);
-      const batch = batchByCode.get(batchCode);
-
-      if (!fullName || !regNo || !departmentId || !batch || !email || !mobile || !course) {
-        errors.push({ row: i + 2, registrationNumber: regNo || undefined, reason: 'Missing or invalid required fields / department / active batch.' });
-        continue;
-      }
-
       try {
-        assertDepartmentAccess(req.authUser!, departmentId);
-      } catch {
-        errors.push({ row: i + 2, registrationNumber: regNo, reason: 'Department outside your authorized scope.' });
-        continue;
-      }
+        const departmentId = deptByCodeOrName.get(deptKey);
+        if (!fullName || !regNo || !departmentId || !email || !mobile || !course) {
+          errors.push({ row: i + 2, registrationNumber: regNo || undefined, reason: 'Missing or invalid required fields / department.' });
+          continue;
+        }
 
-      try {
+        try {
+          assertDepartmentAccess(req.authUser!, departmentId);
+        } catch {
+          errors.push({ row: i + 2, registrationNumber: regNo, reason: 'Department outside your authorized scope.' });
+          continue;
+        }
+
+        const batchId = batchCode
+          ? batchByCode.get(batchCode)
+          : (await resolveCurrentBatchSemester(req.db, regNo))?.batch_id;
+        if (!batchId) {
+          errors.push({ row: i + 2, registrationNumber: regNo, reason: 'Batch could not be matched to an active academic batch.' });
+          continue;
+        }
+
         await req.db.withTransaction(async (tx) => {
+          const batchRes = await tx.query<{ id: string; status: string }>(
+            'SELECT id, status FROM academic_batches WHERE id = $1 FOR UPDATE',
+            [batchId],
+          );
+          const batch = batchRes.rows[0];
+          if (!batch || !['ACTIVE', 'UPCOMING'].includes(batch.status)) {
+            throw new AppError(400, 'INVALID_BATCH', 'The selected academic batch is not active.');
+          }
+          const semester = await tx.query<{ bs_id: string; semester_id: string }>(
+            `SELECT bs.id AS bs_id, bs.semester_id
+             FROM batch_semesters bs
+             JOIN semesters s ON s.id = bs.semester_id
+             WHERE bs.batch_id = $1 AND bs.is_current = TRUE
+               AND s.semester_number BETWEEN 1 AND 6
+             FOR UPDATE OF bs`,
+            [batchId],
+          );
+          if (!semester.rows[0]) {
+            throw new AppError(409, 'BATCH_SEMESTER_UNAVAILABLE', 'The selected academic batch has no current semester.');
+          }
+
           const passwordHash = await hashPassword(`KjuYrc@${regNo}`);
           const userRes = await tx.query<{ id: string }>(
             `INSERT INTO users (email, password_hash, full_name, role_id, status)
@@ -551,21 +580,25 @@ volunteersRouter.post(
               user_id, full_name, registration_number, department_id, course,
               batch_id, current_semester_id, email, mobile_number, gender, qr_token, account_status
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'ACTIVE') RETURNING id`,
-            [userRes.rows[0].id, fullName, regNo, departmentId, course, batch.id, batch.semester_id, email, mobile, gender, qrToken],
+            [userRes.rows[0].id, fullName, regNo, departmentId, course, batchId, semester.rows[0].semester_id, email, mobile, gender, qrToken],
           );
           await tx.query(
             `INSERT INTO academic_enrollments (volunteer_id, batch_id, semester_id, batch_semester_id, status)
              VALUES ($1, $2, $3, $4, 'ENROLLED')`,
-            [volRes.rows[0].id, batch.id, batch.semester_id, batch.bs_id],
+            [volRes.rows[0].id, batchId, semester.rows[0].semester_id, semester.rows[0].bs_id],
           );
-          await recalculateVolunteerEligibility(tx, volRes.rows[0].id, batch.bs_id);
+          await initializeVolunteerSemesterEligibility(tx, volRes.rows[0].id, batchId);
         });
         imported++;
       } catch (err) {
         errors.push({
           row: i + 2,
           registrationNumber: regNo,
-          reason: (err as { code?: string })?.code === '23505' ? 'Duplicate registration number or email.' : 'Database insert failed.',
+          reason: (err as { code?: string })?.code === '23505'
+            ? 'Duplicate registration number or email.'
+            : err instanceof AppError
+              ? err.message
+              : 'Batch lookup or database insert failed.',
         });
       }
     }
@@ -668,8 +701,8 @@ volunteersRouter.patch(
   requireAnyPermission([PERMISSIONS.VOLUNTEERS_CREATE_EDIT_DEPT]),
   asyncHandler(async (req, res) => {
     const volunteerId = z.string().uuid().parse(req.params.id);
-    const existing = await req.db.query<{ department_id: string; user_id: string; batch_id: string }>(
-      `SELECT department_id, user_id, batch_id FROM volunteers WHERE id = $1`,
+    const existing = await req.db.query<{ department_id: string; user_id: string; batch_id: string; current_semester_id: string }>(
+      `SELECT department_id, user_id, batch_id, current_semester_id FROM volunteers WHERE id = $1`,
       [volunteerId],
     );
     if (!existing.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Volunteer not found.');
@@ -692,6 +725,37 @@ volunteersRouter.patch(
     }
 
     await req.db.withTransaction(async (tx) => {
+      const requestedBatchIds = Array.from(
+        new Set([existing.rows[0].batch_id, input.batchId].filter((id): id is string => Boolean(id))),
+      ).sort();
+      const lockedBatches = await tx.query<{ id: string }>(
+        `SELECT id FROM academic_batches
+         WHERE id = ANY($1::uuid[])
+         ORDER BY id
+         FOR UPDATE`,
+        [requestedBatchIds],
+      );
+      if (lockedBatches.rows.length !== requestedBatchIds.length) {
+        throw new AppError(400, 'INVALID_BATCH', 'A source or target academic batch was not found.');
+      }
+
+      const refreshedVolunteer = await tx.query<{
+        department_id: string;
+        user_id: string;
+        batch_id: string;
+        current_semester_id: string;
+      }>(
+        `SELECT department_id, user_id, batch_id, current_semester_id
+         FROM volunteers WHERE id = $1 FOR UPDATE`,
+        [volunteerId],
+      );
+      const source = refreshedVolunteer.rows[0];
+      if (!source) throw new AppError(404, 'NOT_FOUND', 'Volunteer not found.');
+      assertDepartmentAccess(req.authUser!, source.department_id);
+      if (!requestedBatchIds.includes(source.batch_id)) {
+        throw new AppError(409, 'VOLUNTEER_BATCH_CHANGED', 'The volunteer batch changed during this update. Reload and retry.');
+      }
+
       const updates: string[] = [];
       const params: unknown[] = [];
 
@@ -700,7 +764,7 @@ volunteersRouter.patch(
         updates.push(`full_name = $${params.length}`);
         await tx.query(`UPDATE users SET full_name = $1, updated_at = NOW() WHERE id = $2`, [
           input.fullName,
-          existing.rows[0].user_id,
+          source.user_id,
         ]);
       }
       if (input.course) {
@@ -719,12 +783,27 @@ volunteersRouter.patch(
         params.push(input.departmentId);
         updates.push(`department_id = $${params.length}`);
       }
-      if (input.batchId && input.batchId !== existing.rows[0].batch_id) {
+      if (input.batchId && input.batchId !== source.batch_id) {
         const bsRes = await tx.query<{ id: string; semester_id: string }>(
-          `SELECT id, semester_id FROM batch_semesters WHERE batch_id = $1 AND is_current = TRUE LIMIT 1`,
+          `SELECT id, semester_id FROM batch_semesters
+           WHERE batch_id = $1 AND is_current = TRUE
+           LIMIT 1 FOR UPDATE`,
           [input.batchId],
         );
         if (!bsRes.rows[0]) throw new AppError(400, 'INVALID_BATCH', 'Target batch has no active semester.');
+        const previousSlot = await tx.query<{ id: string }>(
+          `SELECT id FROM batch_semesters WHERE batch_id = $1 AND semester_id = $2`,
+          [source.batch_id, source.current_semester_id],
+        );
+        if (previousSlot.rows[0]) {
+          await snapshotVolunteerSemesterEligibility(tx, volunteerId, previousSlot.rows[0].id, 'Student admission batch corrected');
+          await tx.query(
+            `UPDATE academic_enrollments
+             SET status = 'COMPLETED', completed_at = COALESCE(completed_at, NOW())
+             WHERE volunteer_id = $1 AND batch_semester_id = $2 AND status = 'ENROLLED'`,
+            [volunteerId, previousSlot.rows[0].id],
+          );
+        }
         params.push(input.batchId);
         updates.push(`batch_id = $${params.length}`);
         params.push(bsRes.rows[0].semester_id);
@@ -732,9 +811,12 @@ volunteersRouter.patch(
 
         await tx.query(
           `INSERT INTO academic_enrollments (volunteer_id, batch_id, semester_id, batch_semester_id, status)
-           VALUES ($1, $2, $3, $4, 'ENROLLED') ON CONFLICT DO NOTHING`,
+           VALUES ($1, $2, $3, $4, 'ENROLLED')
+           ON CONFLICT (volunteer_id, batch_semester_id)
+           DO UPDATE SET status = 'ENROLLED', completed_at = NULL`,
           [volunteerId, input.batchId, bsRes.rows[0].semester_id, bsRes.rows[0].id],
         );
+        await initializeVolunteerSemesterEligibility(tx, volunteerId, input.batchId);
       }
       if (input.accountStatus) {
         params.push(input.accountStatus);
@@ -742,14 +824,14 @@ volunteersRouter.patch(
         if (input.accountStatus === 'ACTIVE') {
           updates.push(`deactivated_at = NULL`);
           await tx.query(`UPDATE users SET status = 'ACTIVE', updated_at = NOW() WHERE id = $1`, [
-            existing.rows[0].user_id,
+            source.user_id,
           ]);
         } else {
           updates.push(`deactivated_at = NOW()`);
           const userStatus = input.accountStatus === 'SUSPENDED' ? 'SUSPENDED' : 'DEACTIVATED';
           await tx.query(
             `UPDATE users SET status = $1, token_version = token_version + 1, updated_at = NOW() WHERE id = $2`,
-            [userStatus, existing.rows[0].user_id],
+            [userStatus, source.user_id],
           );
         }
       }

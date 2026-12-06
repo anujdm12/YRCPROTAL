@@ -10,7 +10,6 @@ import {
   ClipboardCheck,
   ChevronLeft,
   ChevronRight,
-  GraduationCap,
   Layers,
   LayoutDashboard,
   KeyRound,
@@ -95,16 +94,10 @@ export function AppShell() {
       show: true,
     },
     {
-      to: '/batches',
-      label: 'Batches',
+      to: '/academic',
+      label: 'Academic Management',
       icon: <Layers className="w-4 h-4" />,
-      show: isSuperAdmin,
-    },
-    {
-      to: '/semesters',
-      label: 'Semesters',
-      icon: <GraduationCap className="w-4 h-4" />,
-      show: isSuperAdmin || hasPermission(PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES),
+      show: hasPermission(PERMISSIONS.BATCHES_MANAGE) || hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_ALL) || hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_DEPT) || hasPermission(PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES),
     },
     {
       to: '/events',

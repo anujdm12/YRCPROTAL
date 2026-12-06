@@ -19,7 +19,8 @@ export function EventsPage() {
   const { hasPermission } = useAuth();
   const [events, setEvents] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
-  const [batches, setBatches] = useState<any[]>([]);
+  const [applicableBatches, setApplicableBatches] = useState<any[]>([]);
+  const [previewedSelection, setPreviewedSelection] = useState<string | null>(null);
   const [departments, setDepartments] = useState<any[]>([]);
   const [filterCat, setFilterCat] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
@@ -39,7 +40,7 @@ export function EventsPage() {
     isCompulsory: false,
     creditsWeight: 1,
     status: 'PUBLISHED',
-    batchSemesterMappings: [] as Array<{ batchId: string; semesterId: string }>,
+    semesterApplicability: 'ALL' as 'ODD' | 'EVEN' | 'ALL',
   });
 
   const load = () => {
@@ -49,23 +50,21 @@ export function EventsPage() {
     api.get<any[]>(`/events?${q.toString()}`).then(setEvents);
   };
 
+  const canCreate =
+    hasPermission(PERMISSIONS.EVENTS_CREATE_UNIVERSITY) ||
+    hasPermission(PERMISSIONS.EVENTS_CREATE_DEPARTMENT);
+
   useEffect(() => {
     Promise.all([
       api.get<any[]>('/events/categories'),
-      api.get<{ batches: any[] }>('/batches'),
       api.get<any[]>('/departments'),
-    ]).then(([cats, bData, depts]) => {
+    ]).then(([cats, depts]) => {
       setCategories(cats);
-      setBatches(bData.batches);
       setDepartments(depts);
-      const initialMappings = bData.batches
-        .filter((b) => b.currentSemester)
-        .map((b) => ({ batchId: b.id, semesterId: b.currentSemester.semester_id }));
       setForm((f) => ({
         ...f,
         categoryId: cats[0]?.id ?? '',
         eventDate: new Date().toISOString().slice(0, 16),
-        batchSemesterMappings: initialMappings,
       }));
     });
   }, []);
@@ -74,36 +73,29 @@ export function EventsPage() {
     load();
   }, [filterCat, filterStatus]);
 
-  const canCreate =
-    hasPermission(PERMISSIONS.EVENTS_CREATE_UNIVERSITY) ||
-    hasPermission(PERMISSIONS.EVENTS_CREATE_DEPARTMENT);
-
-  const toggleBatchMapping = (batchId: string, semesterId: string) => {
-    setForm((prev) => {
-      const exists = prev.batchSemesterMappings.find((m) => m.batchId === batchId);
-      if (exists) {
-        if (exists.semesterId === semesterId) {
-          return {
-            ...prev,
-            batchSemesterMappings: prev.batchSemesterMappings.filter((m) => m.batchId !== batchId),
-          };
-        }
-        return {
-          ...prev,
-          batchSemesterMappings: prev.batchSemesterMappings.map((m) =>
-            m.batchId === batchId ? { batchId, semesterId } : m,
-          ),
-        };
-      }
-      return {
-        ...prev,
-        batchSemesterMappings: [...prev.batchSemesterMappings, { batchId, semesterId }],
-      };
-    });
-  };
+  useEffect(() => {
+    setApplicableBatches([]);
+    setPreviewedSelection(null);
+    setError(null);
+    if (!canCreate) return;
+    let active = true;
+    const applicability = form.semesterApplicability;
+    const previewKey = `${applicability}:${form.departmentId}`;
+    const query = new URLSearchParams({ applicability });
+    if (form.departmentId) query.set('departmentId', form.departmentId);
+    api.get<any[]>(`/events/semester-applicability?${query.toString()}`)
+      .then((rows) => {
+        if (!active) return;
+        setApplicableBatches(rows);
+        setPreviewedSelection(previewKey);
+      })
+      .catch((err: unknown) => active && setError(err instanceof ApiError ? err.message : 'Unable to preview applicable batches.'));
+    return () => { active = false; };
+  }, [form.semesterApplicability, form.departmentId, canCreate]);
 
   const handleCreateEvent = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (previewedSelection !== `${form.semesterApplicability}:${form.departmentId}` || applicableBatches.length === 0) return;
     setError(null);
     try {
       await api.post('/events', {
@@ -136,7 +128,7 @@ export function EventsPage() {
     <div className="space-y-6">
       <PageHeader
         title="YRC Events & Campaigns"
-        subtitle="Centralized event management with batch-relative semester credit mapping"
+        subtitle="Create events for the current odd, even, or all active admission batches"
         actions={
           <>
             {hasPermission(PERMISSIONS.EVENTS_MANAGE_CATEGORIES) && (
@@ -190,6 +182,7 @@ export function EventsPage() {
                   <StatusBadge status={ev.status} />
                 </div>
                 <h3 className="font-display font-bold text-lg text-white mt-1">{ev.title}</h3>
+                <p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-rose-200">{ev.semester_applicability === 'CUSTOM' ? 'Legacy batch mapping' : `${ev.semester_applicability ?? 'ALL'} semester applicability`}</p>
                 <p className="text-xs text-zinc-400 mt-1.5 line-clamp-2">{ev.description}</p>
                 <div className="mt-3 space-y-1 text-xs text-zinc-300">
                   <p className="flex items-center gap-1.5">
@@ -231,6 +224,7 @@ export function EventsPage() {
       {/* Create Event Modal */}
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create YRC Event" maxWidth="max-w-2xl">
         <form onSubmit={handleCreateEvent} className="space-y-4">
+          {error && <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/15 p-3 text-xs text-rose-200">{error}</div>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs text-zinc-300 mb-1">Event Title *</label>
@@ -276,45 +270,34 @@ export function EventsPage() {
           </div>
 
           <div>
+            <label className="mb-1 block text-xs text-zinc-300">Semester Applicability *</label>
+            <select required value={form.semesterApplicability} onChange={(e) => setForm({ ...form, semesterApplicability: e.target.value as 'ODD' | 'EVEN' | 'ALL' })} className={inputCls}>
+              <option value="ODD" className="bg-zinc-900">Odd Semester (1, 3, 5)</option>
+              <option value="EVEN" className="bg-zinc-900">Even Semester (2, 4, 6)</option>
+              <option value="ALL" className="bg-zinc-900">All Semesters (1–6)</option>
+            </select>
+          </div>
+
+          <div>
             <label className="block text-xs text-zinc-300 mb-1">Description *</label>
             <textarea required rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inputCls} />
           </div>
 
-          <div className="rounded-xl p-3.5 bg-white/[0.04] border border-white/10 space-y-2">
-            <p className="text-xs font-bold text-amber-300">
-              Batch-Relative Semester Mapping * (Same event can count toward different semesters per batch)
-            </p>
-            {batches.map((b) => {
-              const selected = form.batchSemesterMappings.find((m) => m.batchId === b.id);
-              return (
-                <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 text-xs py-1.5 border-b border-white/[0.06] last:border-0">
-                  <span className="font-medium text-white">{b.name}</span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(b.semesters ?? []).map((bs: any) => {
-                      const active = selected?.semesterId === bs.semester_id;
-                      return (
-                        <button
-                          key={bs.id}
-                          type="button"
-                          onClick={() => toggleBatchMapping(b.id, bs.semester_id)}
-                          className={`px-2 py-1 rounded-lg border text-[11px] transition-colors ${
-                            active
-                              ? 'bg-[#C8102E] text-white border-[#C8102E]'
-                              : 'bg-black/30 text-zinc-400 border-white/10 hover:text-white'
-                          }`}
-                        >
-                          {bs.semester_label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
+          <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-amber-300">Automatically included active batches</p>
+              <span className="text-[10px] text-zinc-500">Semester at event assignment</span>
+            </div>
+            {applicableBatches.length ? applicableBatches.map((batch) => (
+              <div key={batch.batch_id} className="flex items-center justify-between gap-3 border-b border-white/[0.06] py-2 last:border-0">
+                <span className="text-xs font-medium text-white">{batch.batch_name}</span>
+                <span className="rounded-md border border-[#C8102E]/25 bg-[#C8102E]/10 px-2 py-1 text-[11px] text-rose-200">Semester {batch.semester_number}</span>
+              </div>
+            )) : <p className="py-2 text-xs text-zinc-400">No active batches currently match this applicability.</p>}
           </div>
 
-          <button type="submit" className={`${btnPrimaryCls} w-full`}>
-            Save Event & Semester Mappings
+          <button type="submit" disabled={previewedSelection !== `${form.semesterApplicability}:${form.departmentId}` || !applicableBatches.length} className={`${btnPrimaryCls} w-full disabled:cursor-not-allowed disabled:opacity-50`}>
+            Save Event & Applicability
           </button>
         </form>
       </Modal>

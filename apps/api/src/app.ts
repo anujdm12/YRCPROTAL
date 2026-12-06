@@ -143,7 +143,7 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
   app.get('/api/v1/health', async (req, res, next) => {
     try {
       await req.db.query('SELECT 1');
-      const requiredMigration = '009_department_convenors.sql';
+      const requiredMigration = '012_event_participant_semester.sql';
       const migration = await req.db.query<{ filename: string }>(
         `SELECT filename FROM schema_migrations WHERE filename = $1 LIMIT 1`,
         [requiredMigration],

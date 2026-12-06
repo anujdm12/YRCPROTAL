@@ -46,7 +46,7 @@ async function markAttendanceCore(
     account_status: string;
   }>(
     `SELECT id, full_name, registration_number, department_id, batch_id, account_status
-     FROM volunteers WHERE id = $1`,
+     FROM volunteers WHERE id = $1 FOR UPDATE`,
     [params.volunteerId],
   );
   const vol = volRes.rows[0];
@@ -93,7 +93,14 @@ async function markAttendanceCore(
   }
 
   // Resolve batch-relative semester mapping for this volunteer's batch!
-  const mappingRes = await tx.query<{ batch_semester_id: string; semester_id: string }>(
+  const registeredMapping = await tx.query<{ batch_semester_id: string; semester_id: string }>(
+    `SELECT ep.batch_semester_id, bs.semester_id
+     FROM event_participants ep
+     JOIN batch_semesters bs ON bs.id = ep.batch_semester_id
+     WHERE ep.event_id = $1 AND ep.volunteer_id = $2 AND ep.batch_semester_id IS NOT NULL`,
+    [params.eventId, vol.id],
+  );
+  const mappingRes = registeredMapping.rows[0] ? registeredMapping : await tx.query<{ batch_semester_id: string; semester_id: string }>(
     `SELECT batch_semester_id, semester_id
      FROM event_batch_semesters
      WHERE event_id = $1 AND batch_id = $2
@@ -107,7 +114,7 @@ async function markAttendanceCore(
       `This event is not mapped to the volunteer's academic batch.`,
     );
   }
-  const batchSemesterId = mappingRes.rows[0].batch_semester_id;
+  const resolvedBatchSemesterId = mappingRes.rows[0].batch_semester_id;
 
   // Prevent duplicate attendance entries
   const dupCheck = await tx.query<{ id: string }>(
@@ -123,12 +130,19 @@ async function markAttendanceCore(
   }
 
   // Ensure volunteer is listed as participant (auto-register on verified walk-in QR scan)
-  await tx.query(
-    `INSERT INTO event_participants (event_id, volunteer_id, registration_status)
-     VALUES ($1, $2, 'REGISTERED')
-     ON CONFLICT (event_id, volunteer_id) DO NOTHING`,
-    [params.eventId, vol.id],
+  const participant = await tx.query<{ batch_semester_id: string | null }>(
+    `INSERT INTO event_participants (event_id, volunteer_id, batch_semester_id, registration_status)
+     VALUES ($1, $2, $3, 'REGISTERED')
+     ON CONFLICT (event_id, volunteer_id) DO UPDATE
+       SET batch_semester_id = COALESCE(event_participants.batch_semester_id, EXCLUDED.batch_semester_id),
+           registration_status = 'REGISTERED'
+     RETURNING batch_semester_id`,
+    [params.eventId, vol.id, resolvedBatchSemesterId],
   );
+  const batchSemesterId = participant.rows[0]?.batch_semester_id;
+  if (!batchSemesterId) {
+    throw new AppError(409, 'PARTICIPANT_SEMESTER_UNAVAILABLE', 'Unable to resolve the participant semester for this event.');
+  }
 
   const attRes = await tx.query<{ id: string; marked_at: Date }>(
     `INSERT INTO attendance_records (

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { FileSpreadsheet, Plus, Search, UserCheck, UserX } from 'lucide-react';
 import { PERMISSIONS } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
@@ -15,6 +16,7 @@ import {
 import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 
 export function VolunteersPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const { hasPermission } = useAuth();
   const [volunteers, setVolunteers] = useState<any[]>([]);
   const [pendingRegistrations, setPendingRegistrations] = useState<any[]>([]);
@@ -29,7 +31,7 @@ export function VolunteersPage() {
   const [departments, setDepartments] = useState<any[]>([]);
   const [batches, setBatches] = useState<any[]>([]);
   const [semesters, setSemesters] = useState<any[]>([]);
-  const [filters, setFilters] = useState({ search: '', departmentId: '', batchId: '', semesterId: '', status: '' });
+  const [filters, setFilters] = useState({ search: '', departmentId: '', batchId: searchParams.get('batchId') ?? '', semesterId: '', status: '' });
 
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -58,6 +60,11 @@ export function VolunteersPage() {
     });
     return api.get<any[]>(`/volunteers?${q.toString()}`).then(setVolunteers);
   }, [filters]);
+
+  useEffect(() => {
+    const batchId = searchParams.get('batchId') ?? '';
+    setFilters((current) => current.batchId === batchId ? current : { ...current, batchId });
+  }, [searchParams]);
 
   const loadPendingRegistrations = useCallback(async () => {
     const requestId = ++pendingRegistrationsRequestRef.current;
@@ -364,7 +371,14 @@ export function VolunteersPage() {
           <DepartmentPicker options={departments} value={filters.departmentId} onChange={(departmentId) => setFilters({ ...filters, departmentId })} placeholder="All authorized departments · type to filter" required={false} ariaLabel="Filter by department" />
           <select
             value={filters.batchId}
-            onChange={(e) => setFilters({ ...filters, batchId: e.target.value })}
+            onChange={(e) => {
+              const batchId = e.target.value;
+              setFilters((current) => ({ ...current, batchId }));
+              const nextParams = new URLSearchParams(searchParams);
+              if (batchId) nextParams.set('batchId', batchId);
+              else nextParams.delete('batchId');
+              setSearchParams(nextParams);
+            }}
             className={inputCls}
           >
             <option value="" className="bg-zinc-900">All Batches</option>

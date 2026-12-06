@@ -11,8 +11,39 @@ import {
 import { memoryUpload, persistVerifiedUpload } from '../middleware/upload.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { AppError, asyncHandler } from '../utils/errors.js';
+import type { DbClient } from '../db/client.js';
 
 export const eventsRouter = Router();
+
+type SemesterApplicability = 'ODD' | 'EVEN' | 'ALL';
+
+async function resolveApplicableBatchSemesters(
+  db: DbClient,
+  applicability: SemesterApplicability,
+  departmentScope: string[] | null,
+) {
+  const result = await db.query<{
+    batch_id: string; batch_code: string; batch_name: string; batch_semester_id: string;
+    semester_id: string; semester_number: number; semester_label: string;
+  }>(
+    `SELECT ab.id AS batch_id, ab.batch_code, ab.name AS batch_name,
+            bs.id AS batch_semester_id, s.id AS semester_id,
+            s.semester_number, s.label AS semester_label
+     FROM academic_batches ab
+     JOIN batch_semesters bs ON bs.batch_id = ab.id AND bs.is_current = TRUE
+     JOIN semesters s ON s.id = bs.semester_id
+     WHERE ab.status = 'ACTIVE' AND s.semester_number BETWEEN 1 AND 6
+       AND ($1::text = 'ALL'
+         OR ($1::text = 'ODD' AND s.semester_number IN (1, 3, 5))
+         OR ($1::text = 'EVEN' AND s.semester_number IN (2, 4, 6)))
+       AND ($2::uuid[] IS NULL OR EXISTS (
+         SELECT 1 FROM volunteers v WHERE v.batch_id = ab.id AND v.department_id = ANY($2::uuid[])
+       ))
+     ORDER BY ab.start_year DESC, ab.batch_code DESC`,
+    [applicability, departmentScope],
+  );
+  return result.rows;
+}
 
 eventsRouter.use(requireAuth);
 
@@ -63,6 +94,30 @@ eventsRouter.post(
   }),
 );
 
+// Preview the batches selected by the same rule used when event mappings are created.
+eventsRouter.get(
+  '/semester-applicability',
+  requireAnyPermission([PERMISSIONS.EVENTS_CREATE_UNIVERSITY, PERMISSIONS.EVENTS_CREATE_DEPARTMENT]),
+  asyncHandler(async (req, res) => {
+    const input = z.object({
+      applicability: z.enum(['ODD', 'EVEN', 'ALL']),
+      departmentId: z.string().uuid().optional(),
+    }).parse(req.query);
+    const user = req.authUser!;
+    let scope: string[] | null = null;
+    if (!isSuperAdmin(user)) {
+      const departmentId = input.departmentId ?? user.departmentIds[0];
+      if (!departmentId) {
+        throw new AppError(403, 'FORBIDDEN', 'Department administrators must create events within their assigned department.');
+      }
+      assertDepartmentAccess(user, departmentId);
+      scope = [departmentId];
+    }
+    const batches = await resolveApplicableBatchSemesters(req.db, input.applicability, scope);
+    res.json({ success: true, data: batches });
+  }),
+);
+
 // List events with batch-semester mappings & participation stats
 eventsRouter.get(
   '/',
@@ -77,6 +132,26 @@ eventsRouter.get(
 
     if (user.role === ROLES.VOLUNTEER) {
       where.push(`e.status IN ('PUBLISHED', 'COMPLETED')`);
+      params.push(user.volunteerId);
+      where.push(`(
+        EXISTS (
+          SELECT 1 FROM event_batch_semesters visible_mapping
+          JOIN volunteers event_volunteer ON event_volunteer.id = $${params.length}
+          WHERE visible_mapping.event_id = e.id
+            AND (
+              visible_mapping.batch_id = event_volunteer.batch_id
+              OR EXISTS (
+                SELECT 1 FROM academic_enrollments historical_enrollment
+                WHERE historical_enrollment.volunteer_id = event_volunteer.id
+                  AND historical_enrollment.batch_semester_id = visible_mapping.batch_semester_id
+              )
+            )
+        ) OR EXISTS (
+          SELECT 1 FROM event_participants registered_participant
+          WHERE registered_participant.event_id = e.id
+            AND registered_participant.volunteer_id = $${params.length}
+        )
+      )`);
     }
 
     if (statusFilter) {
@@ -192,8 +267,10 @@ eventsRouter.post(
       const evRes = await tx.query<{ id: string }>(
         `INSERT INTO events (
            title, description, category_id, department_id, event_date, end_date,
-           location, status, is_compulsory, max_participants, credits_weight, created_by
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+           location, status, is_compulsory, max_participants, credits_weight, semester_applicability,
+           semester_applicability_locked_at, created_by
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                   CASE WHEN $8::varchar = 'PUBLISHED' THEN NOW() ELSE NULL END, $13)
          RETURNING id`,
         [
           input.title,
@@ -207,6 +284,7 @@ eventsRouter.post(
           input.isCompulsory,
           input.maxParticipants ?? null,
           input.creditsWeight,
+          input.semesterApplicability,
           user.id,
         ],
       );
@@ -225,22 +303,16 @@ eventsRouter.post(
         );
       }
 
-      for (const mapping of input.batchSemesterMappings) {
-        const bsRes = await tx.query<{ id: string }>(
-          `SELECT id FROM batch_semesters WHERE batch_id = $1 AND semester_id = $2 LIMIT 1`,
-          [mapping.batchId, mapping.semesterId],
-        );
-        if (!bsRes.rows[0]) {
-          throw new AppError(
-            400,
-            'INVALID_BATCH_SEMESTER',
-            `Batch ${mapping.batchId} does not have semester ${mapping.semesterId} configured.`,
-          );
-        }
+      const scope = isSuperAdmin(user) ? null : Array.from(deptIds);
+      const mappings = await resolveApplicableBatchSemesters(tx, input.semesterApplicability, scope);
+      if (mappings.length === 0) {
+        throw new AppError(409, 'NO_APPLICABLE_BATCHES', 'No active batches currently match this semester applicability.');
+      }
+      for (const mapping of mappings) {
         await tx.query(
           `INSERT INTO event_batch_semesters (event_id, batch_id, semester_id, batch_semester_id)
            VALUES ($1, $2, $3, $4)`,
-          [id, mapping.batchId, mapping.semesterId, bsRes.rows[0].id],
+          [id, mapping.batch_id, mapping.semester_id, mapping.batch_semester_id],
         );
       }
 
@@ -249,7 +321,7 @@ eventsRouter.post(
         action: 'EVENT_CREATED',
         entityType: 'event',
         entityId: id,
-        metadata: { title: input.title, mappingsCount: input.batchSemesterMappings.length },
+        metadata: { title: input.title, semesterApplicability: input.semesterApplicability, mappingsCount: mappings.length },
         req,
       });
 
@@ -323,14 +395,19 @@ eventsRouter.get(
         [eventId],
       ),
       req.db.query(
-        `SELECT ep.id, ep.registration_status, ep.registered_at,
+        `SELECT ep.id, ep.registration_status, ep.registered_at, ep.batch_semester_id,
                 v.id AS volunteer_id, v.full_name, v.registration_number,
-                d.id AS department_id, d.name AS department_name, ab.batch_code,
+                d.id AS department_id, d.name AS department_name,
+                COALESCE(participation_batch.batch_code, ab.batch_code) AS batch_code,
+                participation_semester.semester_number, participation_semester.label AS semester_label,
                 ar.status AS attendance_status, ar.method AS attendance_method
          FROM event_participants ep
          JOIN volunteers v ON v.id = ep.volunteer_id
          JOIN departments d ON d.id = v.department_id
          JOIN academic_batches ab ON ab.id = v.batch_id
+         LEFT JOIN batch_semesters participation_slot ON participation_slot.id = ep.batch_semester_id
+         LEFT JOIN academic_batches participation_batch ON participation_batch.id = participation_slot.batch_id
+         LEFT JOIN semesters participation_semester ON participation_semester.id = participation_slot.semester_id
          LEFT JOIN attendance_records ar ON ar.event_id = ep.event_id AND ar.volunteer_id = ep.volunteer_id
          WHERE ep.event_id = $1
          ORDER BY v.full_name ASC`,
@@ -423,6 +500,7 @@ eventsRouter.patch(
     if (input.status) {
       params.push(input.status);
       updates.push(`status = $${params.length}`);
+      if (input.status === 'PUBLISHED') updates.push(`semester_applicability_locked_at = COALESCE(semester_applicability_locked_at, NOW())`);
     }
     if (input.isCompulsory !== undefined) {
       params.push(input.isCompulsory);
@@ -431,10 +509,61 @@ eventsRouter.patch(
     if (updates.length === 0) throw new AppError(400, 'NO_CHANGES', 'No fields supplied.');
 
     params.push(eventId);
-    const updated = await req.db.query(
-      `UPDATE events SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${params.length} RETURNING *`,
-      params,
-    );
+    const updatedEvent = await req.db.withTransaction(async (tx) => {
+      const lockedEvent = await tx.query<{
+        department_id: string | null;
+        status: string;
+        semester_applicability: string;
+        semester_applicability_locked_at: Date | null;
+      }>(
+        `SELECT department_id, status, semester_applicability, semester_applicability_locked_at
+         FROM events WHERE id = $1 FOR UPDATE`,
+        [eventId],
+      );
+      if (!lockedEvent.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Event not found.');
+      if (!isSuperAdmin(req.authUser!)) {
+        if (!lockedEvent.rows[0].department_id) {
+          throw new AppError(403, 'FORBIDDEN', 'Only Super Admin can edit university-wide events.');
+        }
+        assertDepartmentAccess(req.authUser!, lockedEvent.rows[0].department_id);
+      }
+      const updated = await tx.query(
+        `UPDATE events SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $${params.length} RETURNING *`,
+        params,
+      );
+      if (input.status === 'PUBLISHED' && lockedEvent.rows[0].status === 'DRAFT' && !lockedEvent.rows[0].semester_applicability_locked_at && lockedEvent.rows[0].semester_applicability !== 'CUSTOM') {
+        const participation = await tx.query<{ count: number }>(
+          `SELECT COUNT(*)::int AS count FROM event_participants WHERE event_id = $1`,
+          [eventId],
+        );
+        const attendance = await tx.query<{ count: number }>(
+          `SELECT COUNT(*)::int AS count FROM attendance_records WHERE event_id = $1`,
+          [eventId],
+        );
+        if (Number(participation.rows[0].count) === 0 && Number(attendance.rows[0].count) === 0) {
+          const eventDepartments = await tx.query<{ department_id: string }>(
+            `SELECT department_id FROM event_departments WHERE event_id = $1
+             UNION
+             SELECT department_id FROM events WHERE id = $1 AND department_id IS NOT NULL`,
+            [eventId],
+          );
+          const scope = isSuperAdmin(req.authUser!)
+            ? null
+            : eventDepartments.rows.map((row) => row.department_id);
+          const mappings = await resolveApplicableBatchSemesters(tx, lockedEvent.rows[0].semester_applicability as SemesterApplicability, scope);
+          if (mappings.length === 0) throw new AppError(409, 'NO_APPLICABLE_BATCHES', 'No active batches currently match this semester applicability.');
+          await tx.query(`DELETE FROM event_batch_semesters WHERE event_id = $1`, [eventId]);
+          for (const mapping of mappings) {
+            await tx.query(
+              `INSERT INTO event_batch_semesters (event_id, batch_id, semester_id, batch_semester_id)
+               VALUES ($1, $2, $3, $4)`,
+              [eventId, mapping.batch_id, mapping.semester_id, mapping.batch_semester_id],
+            );
+          }
+        }
+      }
+      return updated.rows[0];
+    });
 
     await recordAuditLog(req.db, {
       actorUserId: req.authUser!.id,
@@ -445,7 +574,7 @@ eventsRouter.patch(
       req,
     });
 
-    res.json({ success: true, data: updated.rows[0] });
+    res.json({ success: true, data: updatedEvent });
   }),
 );
 
@@ -458,58 +587,70 @@ eventsRouter.post(
     const volunteerId = req.authUser!.volunteerId;
     if (!volunteerId) throw new AppError(403, 'FORBIDDEN', 'Only registered volunteers can join events.');
 
-    const volRes = await req.db.query<{ department_id: string; batch_id: string; account_status: string }>(
-      `SELECT department_id, batch_id, account_status FROM volunteers WHERE id = $1`,
-      [volunteerId],
-    );
-    const vol = volRes.rows[0];
-    if (!vol || vol.account_status !== 'ACTIVE') {
-      throw new AppError(403, 'ACCOUNT_INACTIVE', 'Volunteer account must be active.');
-    }
+    await req.db.withTransaction(async (tx) => {
+      const volRes = await tx.query<{ department_id: string; batch_id: string; account_status: string }>(
+        `SELECT department_id, batch_id, account_status FROM volunteers WHERE id = $1 FOR UPDATE`,
+        [volunteerId],
+      );
+      const vol = volRes.rows[0];
+      if (!vol || vol.account_status !== 'ACTIVE') {
+        throw new AppError(403, 'ACCOUNT_INACTIVE', 'Volunteer account must be active.');
+      }
 
-    const evRes = await req.db.query<{ status: string; max_participants: number | null }>(
-      `SELECT status, max_participants FROM events WHERE id = $1`,
-      [eventId],
-    );
-    if (!evRes.rows[0] || evRes.rows[0].status !== 'PUBLISHED') {
-      throw new AppError(400, 'EVENT_NOT_OPEN', 'Event is not open for registration.');
-    }
-
-    const mappingCheck = await req.db.query(
-      `SELECT 1 FROM event_batch_semesters WHERE event_id = $1 AND batch_id = $2`,
-      [eventId, vol.batch_id],
-    );
-    if (!mappingCheck.rows[0]) {
-      throw new AppError(403, 'BATCH_INELIGIBLE', 'Your academic batch is not mapped for this event.');
-    }
-
-    const deptRestriction = await req.db.query(
-      `SELECT department_id FROM event_departments WHERE event_id = $1`,
-      [eventId],
-    );
-    if (
-      deptRestriction.rows.length > 0 &&
-      !deptRestriction.rows.some((d) => d.department_id === vol.department_id)
-    ) {
-      throw new AppError(403, 'DEPARTMENT_INELIGIBLE', 'This event is restricted to specific departments.');
-    }
-
-    if (evRes.rows[0].max_participants) {
-      const cnt = await req.db.query<{ count: string }>(
-        `SELECT COUNT(*)::text AS count FROM event_participants WHERE event_id = $1 AND registration_status = 'REGISTERED'`,
+      const evRes = await tx.query<{ status: string; max_participants: number | null }>(
+        `SELECT status, max_participants FROM events WHERE id = $1`,
         [eventId],
       );
-      if (Number(cnt.rows[0].count) >= evRes.rows[0].max_participants) {
-        throw new AppError(400, 'EVENT_FULL', 'Maximum participant capacity reached.');
+      if (!evRes.rows[0] || evRes.rows[0].status !== 'PUBLISHED') {
+        throw new AppError(400, 'EVENT_NOT_OPEN', 'Event is not open for registration.');
       }
-    }
 
-    await req.db.query(
-      `INSERT INTO event_participants (event_id, volunteer_id, registration_status)
-       VALUES ($1, $2, 'REGISTERED')
-       ON CONFLICT (event_id, volunteer_id) DO UPDATE SET registration_status = 'REGISTERED'`,
-      [eventId, volunteerId],
-    );
+      const existingParticipant = await tx.query<{ batch_semester_id: string | null }>(
+        `SELECT batch_semester_id FROM event_participants WHERE event_id = $1 AND volunteer_id = $2`,
+        [eventId, volunteerId],
+      );
+      let batchSemesterId = existingParticipant.rows[0]?.batch_semester_id ?? null;
+      if (!batchSemesterId) {
+        const mappingCheck = await tx.query<{ batch_semester_id: string }>(
+          `SELECT batch_semester_id FROM event_batch_semesters WHERE event_id = $1 AND batch_id = $2`,
+          [eventId, vol.batch_id],
+        );
+        if (!mappingCheck.rows[0]) {
+          throw new AppError(403, 'BATCH_INELIGIBLE', 'Your academic batch is not mapped for this event.');
+        }
+        batchSemesterId = mappingCheck.rows[0].batch_semester_id;
+      }
+
+      const deptRestriction = await tx.query(
+        `SELECT department_id FROM event_departments WHERE event_id = $1`,
+        [eventId],
+      );
+      if (
+        deptRestriction.rows.length > 0 &&
+        !deptRestriction.rows.some((d) => d.department_id === vol.department_id)
+      ) {
+        throw new AppError(403, 'DEPARTMENT_INELIGIBLE', 'This event is restricted to specific departments.');
+      }
+
+      if (evRes.rows[0].max_participants) {
+        const cnt = await tx.query<{ count: string }>(
+          `SELECT COUNT(*)::text AS count FROM event_participants WHERE event_id = $1 AND registration_status = 'REGISTERED'`,
+          [eventId],
+        );
+        if (Number(cnt.rows[0].count) >= evRes.rows[0].max_participants) {
+          throw new AppError(400, 'EVENT_FULL', 'Maximum participant capacity reached.');
+        }
+      }
+
+      await tx.query(
+        `INSERT INTO event_participants (event_id, volunteer_id, batch_semester_id, registration_status)
+         VALUES ($1, $2, $3, 'REGISTERED')
+         ON CONFLICT (event_id, volunteer_id) DO UPDATE
+           SET registration_status = 'REGISTERED',
+               batch_semester_id = COALESCE(event_participants.batch_semester_id, EXCLUDED.batch_semester_id)`,
+        [eventId, volunteerId, batchSemesterId],
+      );
+    });
 
     res.status(201).json({ success: true, message: 'Successfully registered for event.' });
   }),
