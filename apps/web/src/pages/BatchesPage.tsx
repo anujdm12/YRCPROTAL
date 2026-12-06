@@ -366,7 +366,11 @@ export function BatchesPage() {
                 className={inputCls}
                 disabled={!initialSemesterOptions.length}
               >
-                {!initialSemesterOptions.length && <option value="">No semester definitions available</option>}
+                {!hasInitialSemesterDefinition && (
+                  <option value="">
+                    {initialSemesterOptions.length ? 'Select initial semester' : 'No semester definitions available'}
+                  </option>
+                )}
                 {initialSemesterOptions.map((semester) => (
                   <option key={semester.id} value={semester.semester_number} className="bg-zinc-900">
                     {semester.label ?? `Semester ${semester.semester_number}`}
