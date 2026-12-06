@@ -7,6 +7,7 @@ import { ApiError, api } from '../lib/api';
 import { AmbientBackground, YrcLogo, btnPrimaryCls, inputCls } from '../components/ui/GlassUI';
 import { DepartmentPicker } from '../components/ui/DepartmentPicker';
 import { SearchablePicker } from '../components/ui/SearchablePicker';
+import { KJU_COURSES } from '../data/kjuCourses';
 
 interface RegOptions {
   allowSelfRegistration: boolean;
@@ -182,12 +183,12 @@ export function RegisterPage() {
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Course / Programme *</label>
-                <input
-                  required
+                <SearchablePicker
+                  options={KJU_COURSES.map((course) => ({ id: course, label: course }))}
                   value={form.course}
-                  onChange={(e) => setForm({ ...form, course: e.target.value })}
-                  placeholder="e.g. BCA / B.Com / BBA"
-                  className={inputCls}
+                  onChange={(course) => setForm({ ...form, course })}
+                  placeholder="Type or choose your course / programme"
+                  ariaLabel="Course / Programme"
                 />
               </div>
               <div>
