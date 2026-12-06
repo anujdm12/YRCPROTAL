@@ -21,17 +21,21 @@ async function assertBatchDepartmentScope(req: Request, batchId: string) {
   const user = req.authUser!;
   if (isSuperAdmin(user)) return;
   const scope = user.departmentIds;
-  const result = await req.db.query<{ total: number; in_scope: number; created_by: string }>(
+  const result = await req.db.query<{ total: number; in_scope: number; created_by: boolean }>(
     `SELECT COUNT(v.id)::int AS total,
-            COUNT(v.id) FILTER (WHERE v.department_id = ANY($2::uuid[]))::int AS in_scope,
-            ab.created_by
+            COUNT(v.id) FILTER (WHERE v.department_id = ANY($3::uuid[]))::int AS in_scope,
+            (to_jsonb(ab)->>'created_by' = $2::text OR EXISTS (
+              SELECT 1 FROM audit_logs al
+              WHERE al.actor_user_id = $2::uuid AND al.action = 'BATCH_CREATED'
+                AND al.entity_type = 'academic_batch' AND al.entity_id = ab.id::text
+            )) AS created_by
      FROM academic_batches ab LEFT JOIN volunteers v ON v.batch_id = ab.id
      WHERE ab.id = $1 GROUP BY ab.id`,
-    [batchId, scope],
+    [batchId, user.id, scope],
   );
   const batch = result.rows[0];
   if (!batch) throw new AppError(404, 'BATCH_NOT_FOUND', 'Academic batch not found.');
-  if (Number(batch.total) === 0 && batch.created_by === user.id) return;
+  if (Number(batch.total) === 0 && batch.created_by) return;
   if (Number(batch.in_scope) === 0 || Number(batch.total) !== Number(batch.in_scope)) {
     throw new AppError(403, 'DEPARTMENT_ISOLATION_VIOLATION', 'This batch includes students outside your authorized department scope.');
   }
@@ -219,7 +223,14 @@ batchesRouter.get(
            AND ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
         WHERE $1::uuid[] IS NULL OR EXISTS (
            SELECT 1 FROM volunteers scoped WHERE scoped.batch_id = ab.id AND scoped.department_id = ANY($1::uuid[])
-         ) OR ($2::boolean AND to_jsonb(ab)->>'created_by' = $3::text)
+         ) OR ($2::boolean AND (
+           to_jsonb(ab)->>'created_by' = $3::text
+           OR EXISTS (
+             SELECT 1 FROM audit_logs al
+             WHERE al.actor_user_id = $3::uuid AND al.action = 'BATCH_CREATED'
+               AND al.entity_type = 'academic_batch' AND al.entity_id = ab.id::text
+           )
+         ))
          GROUP BY ab.id
          ORDER BY ab.start_year DESC, ab.batch_code DESC`,
         [departmentScope, canManageBatches, user.id],
