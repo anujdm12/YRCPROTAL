@@ -41,6 +41,10 @@ export function BatchesPage() {
     try {
       if (creating) {
         const year = Number(data.get('startYear'));
+        if (batches.some((batch) => batch.batch_code === String(year))) {
+          setError(`A ${year} admission batch already exists. Edit that batch to change its semester.`);
+          return;
+        }
         await api.post('/batches', {
           batchCode: String(year), name: String(data.get('name')), startYear: year,
           endYear: year + 2, totalSemesters: 6, initialSemesterNumber: Number(data.get('semester')),
@@ -95,9 +99,9 @@ export function BatchesPage() {
     {(creating || editing) && <Modal open onClose={() => { if (!saving) { setCreating(false); setEditing(null); } }} title={creating ? 'Add admission batch' : 'Edit batch'} maxWidth="max-w-lg">
       <form key={editing?.id ?? 'create'} onSubmit={save} className="space-y-4">
         {error && <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/15 p-3 text-sm text-rose-200">{error}</div>}
-        <label className="block text-sm text-zinc-300">Batch name<input name="name" required minLength={2} defaultValue={editing?.name ?? `${new Date().getFullYear()} Admission Batch`} className={inputCls}/></label>
+        <label className="block text-sm text-zinc-300">Batch name<input name="name" required minLength={2} defaultValue={editing?.name ?? `${new Date().getFullYear()} Batch`} className={inputCls}/></label>
         {creating && <label className="block text-sm text-zinc-300">Admission year<input name="startYear" type="number" min="2000" max="2100" required defaultValue={new Date().getFullYear()} className={inputCls}/></label>}
-        <label className="block text-sm text-zinc-300">Current semester<select name="semester" className={inputCls} defaultValue={editing?.currentSemester?.semester_number ?? 1}>{semesters.map((n) => <option key={n} value={n}>Semester {n}</option>)}</select></label>
+        <label className="block text-sm text-zinc-300">Current semester<select name="semester" className={inputCls} defaultValue={editing?.currentSemester?.semester_number ?? 2}>{semesters.map((n) => <option key={n} value={n}>Semester {n}</option>)}</select></label>
         {!creating && <label className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[.03] p-3 text-sm text-zinc-300">Active batch<input name="active" type="checkbox" defaultChecked={!['ARCHIVED', 'GRADUATED'].includes(editing?.status ?? '')} className="h-4 w-4 accent-[#C8102E]"/></label>}
         <p className="text-xs text-zinc-500">Each batch has six semesters. Saving a semester change updates every student in this batch and keeps recorded history intact.</p>
         <div className="flex justify-end gap-2"><button type="button" disabled={saving} className={btnSecondaryCls} onClick={() => { if (!saving) { setCreating(false); setEditing(null); } }}>Cancel</button><button disabled={saving} className={btnPrimaryCls}>{saving ? 'Saving…' : creating ? 'Add Batch' : 'Save Changes'}</button></div>
