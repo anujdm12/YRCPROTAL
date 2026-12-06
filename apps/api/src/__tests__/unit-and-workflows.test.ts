@@ -1,13 +1,49 @@
 import serverless from 'serverless-http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import type { DbPool } from '../db/client.js';
 import { seedInstitution } from '../db/seed.js';
 import { loadAuthenticatedUser } from '../middleware/auth.js';
 import { verifyMagicBytes } from '../middleware/upload.js';
 import { hashPassword, verifyPassword } from '../utils/crypto.js';
+import { errorMiddleware } from '../utils/errors.js';
 import { lockRegistrationDetails } from '../utils/registration-lock.js';
 import { createTestPglitePool } from './pglite-adapter.js';
+
+describe('API error diagnostics', () => {
+  it('logs sanitized structured diagnostics while returning a generic response', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const req = {
+      method: 'GET', baseUrl: '/api/v1/batches', path: '/', route: { path: '/' },
+      authUser: { role: 'SUPER_ADMIN', departmentIds: [] },
+    } as any;
+    const res = {
+      locals: { requestId: 'request-123' },
+      status: vi.fn().mockReturnThis(), json: vi.fn(),
+    } as any;
+
+    try {
+      errorMiddleware(new Error(
+        'password=do-not-log access_token=do-not-log-access refresh_token=do-not-log-refresh Bearer do-not-log-bearer postgresql://dbuser:do-not-log-db@db.example/yrc',
+      ), req, res, vi.fn());
+      const diagnostic = JSON.parse(log.mock.calls[0][0] as string);
+      expect(diagnostic).toMatchObject({
+        event: 'unhandled_api_error', requestId: 'request-123', method: 'GET',
+        route: '/api/v1/batches/', institution: expect.any(String), userRole: 'SUPER_ADMIN',
+      });
+      expect(diagnostic.error.name).toBe('Error');
+      expect(diagnostic.error.stack).toContain('Error:');
+      for (const secret of ['do-not-log', 'do-not-log-access', 'do-not-log-refresh', 'do-not-log-bearer', 'do-not-log-db']) {
+        expect(JSON.stringify(diagnostic.error)).not.toContain(secret);
+      }
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.json.mock.calls[0][0].error.message).toBe('An unexpected institutional system error occurred.');
+      expect(JSON.stringify(res.json.mock.calls[0][0])).not.toContain('password');
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
 
 function createClient(app: ReturnType<typeof createApp>) {
   const handler = serverless(app);

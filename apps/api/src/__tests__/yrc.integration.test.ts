@@ -121,7 +121,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(res.status).toBe(200);
     expect(res.body.data.institution).toBe('Kristu Jayanti University (KJU), Bengaluru');
     expect(res.body.data.system).toBe('YRC SYS 2.0');
-    expect(res.body.data.databaseSchema).toBe('012_event_participant_semester.sql');
+    expect(res.body.data.databaseSchema).toBe('014_batch_creator_columns.sql');
   });
 
   it('1a. Same-origin cookie requests pass CSRF checks even when the origin is not configured explicitly', async () => {
@@ -400,6 +400,21 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     });
     vol2026Token = login2026.body.data.accessToken;
     vol2026Id = login2026.body.data.user.volunteerId;
+
+    const refreshedBatches = await client.get('/api/v1/batches', superAdminToken);
+    expect(refreshedBatches.status).toBe(200);
+    expect(refreshedBatches.body.data.batches.length).toBeGreaterThan(0);
+    expect(refreshedBatches.body.data.semesterDefinitions).toHaveLength(6);
+    const listedBatch2026 = refreshedBatches.body.data.batches.find(
+      (batch: { id: string }) => batch.id === batch2026Id,
+    );
+    const batch2026Counts = await db.query<{ total_students: number; active_volunteers: number }>(
+      `SELECT COUNT(DISTINCT v.id)::int AS total_students,
+              COUNT(DISTINCT v.id) FILTER (WHERE v.account_status = 'ACTIVE')::int AS active_volunteers
+       FROM volunteers v WHERE v.batch_id = $1`,
+      [batch2026Id],
+    );
+    expect(listedBatch2026).toMatchObject(batch2026Counts.rows[0]);
 
     expect((await client.patch(`/api/v1/batches/${batch2026Id}`, { startYear: 2025, endYear: 2028 }, superAdminToken)).status).toBe(200);
     const editedYearRegistration = await client.post('/api/v1/auth/register', {

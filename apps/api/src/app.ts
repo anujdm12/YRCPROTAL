@@ -1,4 +1,5 @@
 import cors from 'cors';
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
@@ -13,6 +14,7 @@ import { certificatesRouter } from './routes/certificates.routes.js';
 import { convenorsRouter } from './routes/convenors.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
 import { departmentsRouter } from './routes/departments.routes.js';
+import { diagnosticsRouter } from './routes/diagnostics.routes.js';
 import { eligibilityRouter } from './routes/eligibility.routes.js';
 import { eventsRouter } from './routes/events.routes.js';
 import { reportsRouter } from './routes/reports.routes.js';
@@ -46,6 +48,13 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
   };
   let registrationIdentityLimiter: ReturnType<typeof rateLimit> | undefined;
   app.set('trust proxy', 1);
+
+  app.use((req, res, next) => {
+    const requestId = randomUUID();
+    res.locals.requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
+    next();
+  });
 
   app.use(
     helmet({
@@ -143,7 +152,7 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
   app.get('/api/v1/health', async (req, res, next) => {
     try {
       await req.db.query('SELECT 1');
-      const requiredMigration = '012_event_participant_semester.sql';
+      const requiredMigration = '014_batch_creator_columns.sql';
       const migration = await req.db.query<{ filename: string }>(
         `SELECT filename FROM schema_migrations WHERE filename = $1 LIMIT 1`,
         [requiredMigration],
@@ -181,6 +190,7 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
   app.use('/api/v1/users', usersRouter);
   app.use('/api/v1/password-resets', passwordResetsRouter);
   app.use('/api/v1/departments', departmentsRouter);
+  app.use('/api/v1/diagnostics', diagnosticsRouter);
   app.use('/api/v1/volunteers', volunteersRouter);
   app.use('/api/v1/batches', batchesRouter);
   app.use('/api/v1/events', eventsRouter);

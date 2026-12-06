@@ -4,6 +4,10 @@ import path from 'node:path';
 dotenv.config();
 
 const isProd = process.env.NODE_ENV === 'production';
+// Capture whether a real connection string was provided before the development
+// fallback is applied. Diagnostics must not mistake localhost for an explicit
+// deployment configuration.
+const configuredDatabaseUrl = process.env.DATABASE_URL?.trim();
 
 function getRequiredOrDevSecret(name: string, fallback: string): string {
   const val = process.env[name];
@@ -20,7 +24,8 @@ export const env = {
   port: Number(process.env.PORT ?? 4000),
   institutionName: 'Kristu Jayanti University (KJU), Bengaluru' as const,
   clientOrigin: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
-  databaseUrl: process.env.DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5432/yrc_sys_2',
+  databaseUrlConfigured: Boolean(configuredDatabaseUrl),
+  databaseUrl: configuredDatabaseUrl || 'postgresql://postgres:postgres@localhost:5432/yrc_sys_2',
   databaseSsl: process.env.DATABASE_SSL === 'true',
   jwtAccessSecret: getRequiredOrDevSecret(
     'JWT_ACCESS_SECRET',

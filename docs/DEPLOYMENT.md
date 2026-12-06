@@ -34,7 +34,7 @@ Configure all secrets in Netlify Site Settings (Environment Variables) or your N
    ```bash
    npm run db:migrate
    ```
-   Netlify functions do not run migrations automatically. Apply migrations to the production database before deploying the frontend/API; the health check returns `503` until migration `006_admin_password_resets.sql` is present.
+   Netlify functions do not run migrations automatically. Apply all migrations to the production database before deploying the frontend/API; the health check returns `503` until migration `014_batch_creator_columns.sql` is present.
 4. Set `SEED_SUPER_ADMIN_EMAIL` and `SEED_SUPER_ADMIN_PASSWORD` in the shell that runs seeding. Production requires both and a password of at least 12 characters. Seed institutional roles, permissions, semesters, event categories, KJU departments, and the initial Super Admin:
    ```bash
    npm run db:seed
@@ -59,7 +59,7 @@ Configure all secrets in Netlify Site Settings (Environment Variables) or your N
 
 For Netlify, `VITE_API_BASE_URL` should be `/api/v1` (or unset) to use the same-origin function redirect. Set `CLIENT_ORIGIN` to the exact deployed frontend origin; comma-separate production aliases and do not include paths.
 
-Netlify functions do not run database migrations automatically. Run `npm run db:migrate` and `npm run db:seed` against the production database before releasing the frontend. Verify `/api/v1/health` returns `200` with `databaseSchema: "006_admin_password_resets.sql"`; a `503` means the database migrations are incomplete.
+Netlify functions do not run database migrations automatically. Run `npm run db:migrate` and `npm run db:seed` against the production database before releasing the frontend. Verify `/api/v1/health` returns `200` with `databaseSchema: "014_batch_creator_columns.sql"`; a `503` means the database migrations are incomplete.
 
 Set `SEED_SUPER_ADMIN_EMAIL` and `SEED_SUPER_ADMIN_PASSWORD` when seeding a new production database. Use that exact email and password on the login page. Later seed runs preserve an existing Super Admin password. For intentional password recovery, set `SEED_SUPER_ADMIN_RESET_PASSWORD=true` for one seed run, then unset it. Confirm sign-in reaches the dashboard before announcing the deployment.
 
