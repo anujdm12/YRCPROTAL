@@ -219,7 +219,7 @@ batchesRouter.get(
            AND ($1::uuid[] IS NULL OR v.department_id = ANY($1::uuid[]))
         WHERE $1::uuid[] IS NULL OR EXISTS (
            SELECT 1 FROM volunteers scoped WHERE scoped.batch_id = ab.id AND scoped.department_id = ANY($1::uuid[])
-         ) OR ($2::boolean AND ab.created_by = $3::uuid)
+         ) OR ($2::boolean AND to_jsonb(ab)->>'created_by' = $3::text)
          GROUP BY ab.id
          ORDER BY ab.start_year DESC, ab.batch_code DESC`,
         [departmentScope, canManageBatches, user.id],
