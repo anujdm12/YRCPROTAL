@@ -86,6 +86,8 @@ export async function recalculateVolunteerEligibility(
 
   // 3. Fetch VERIFIED certificates only (PENDING / REJECTED never count)
   const certRes = { rows: [] as Array<{ id: string; title: string; certificate_type: string; verified_at: Date | null }> };
+  const hasIcrcCert = false;
+  const certificateCompleted = true;
   /* Historical certificate rows are retained, but no longer participate in credits.
   const oldCertRes = await db.query<{
     id: string;

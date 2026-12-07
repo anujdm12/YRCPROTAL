@@ -162,6 +162,7 @@ export const createAnnouncementSchema = z.object({
 export interface AuthenticatedUser {
   id: string;
   email: string;
+  mobileNumber?: string | null;
   fullName: string;
   role: RoleCode;
   roleName: string;

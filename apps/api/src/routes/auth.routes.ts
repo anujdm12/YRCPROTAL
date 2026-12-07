@@ -394,6 +394,9 @@ authRouter.patch(
         await tx.query(`UPDATE users SET email=$1, updated_at=NOW() WHERE id=$2`, [input.email, req.authUser!.id]);
         if (req.authUser!.volunteerId) await tx.query(`UPDATE volunteers SET email=$1, updated_at=NOW() WHERE user_id=$2`, [input.email, req.authUser!.id]);
       }
+      if (input.mobileNumber) {
+        await tx.query(`UPDATE users SET mobile_number=$1, updated_at=NOW() WHERE id=$2`, [input.mobileNumber, req.authUser!.id]);
+      }
       if (input.fullName) {
         await tx.query(`UPDATE users SET full_name = $1, updated_at = NOW() WHERE id = $2`, [
           input.fullName,

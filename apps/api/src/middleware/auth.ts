@@ -20,6 +20,7 @@ export async function loadAuthenticatedUser(
   const userRes = await db.query<{
     id: string;
     email: string;
+    mobile_number: string | null;
     full_name: string;
     status: string;
     token_version: number;
@@ -27,7 +28,7 @@ export async function loadAuthenticatedUser(
     role_name: string;
     volunteer_id: string | null;
   }>(
-    `SELECT u.id, u.email, u.full_name, u.status, u.token_version,
+    `SELECT u.id, u.email, u.mobile_number, u.full_name, u.status, u.token_version,
             r.code AS role_code, r.name AS role_name,
             v.id AS volunteer_id
      FROM users u
@@ -108,6 +109,7 @@ export async function loadAuthenticatedUser(
   return {
     id: row.id,
     email: row.email,
+    mobileNumber: row.mobile_number,
     fullName: row.full_name,
     role: row.role_code,
     roleName: row.role_name,

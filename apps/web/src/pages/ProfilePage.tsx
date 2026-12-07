@@ -14,7 +14,7 @@ import {
 export function ProfilePage() {
   const { user, volunteerProfile, refreshUser } = useAuth();
   const [fullName, setFullName] = useState(user?.fullName ?? '');
-  const [mobileNumber, setMobileNumber] = useState(volunteerProfile?.mobile_number ?? '');
+  const [mobileNumber, setMobileNumber] = useState(volunteerProfile?.mobile_number ?? user?.mobileNumber ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
   const [course, setCourse] = useState(volunteerProfile?.course ?? '');
   const [editing, setEditing] = useState(false);
@@ -30,7 +30,8 @@ export function ProfilePage() {
       await api.patch('/auth/profile', {
         fullName,
         email,
-        ...(volunteerProfile ? { mobileNumber, course } : {}),
+        mobileNumber,
+        ...(volunteerProfile ? { course } : {}),
       });
       await refreshUser();
       setEditing(false);
@@ -84,10 +85,10 @@ export function ProfilePage() {
                 <label className="block text-xs text-zinc-300 mb-1">Full Name</label>
                 <input required disabled={!editing} value={fullName} onChange={(e) => setFullName(e.target.value)} className={inputCls} />
               </div>
-              {volunteerProfile && (
+              {(
                 <div>
                   <label className="block text-xs text-zinc-300 mb-1">Mobile Number</label>
-                  <input required type="tel" value={mobileNumber} disabled={!editing} onChange={(e) => setMobileNumber(e.target.value)} className={inputCls} />
+                  <input required type="tel" minLength={10} maxLength={20} value={mobileNumber} disabled={!editing} onChange={(e) => setMobileNumber(e.target.value)} className={inputCls} />
                 </div>
               )}
             </div>
