@@ -1,7 +1,13 @@
 import dotenv from 'dotenv';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-dotenv.config();
+const envFileCandidates = [
+  path.resolve(process.cwd(), '.env'),
+  path.resolve(process.cwd(), '../../.env'),
+];
+const envFile = envFileCandidates.find((candidate) => existsSync(candidate));
+dotenv.config(envFile ? { path: envFile } : undefined);
 
 const isProd = process.env.NODE_ENV === 'production';
 // Capture whether a real connection string was provided before the development
