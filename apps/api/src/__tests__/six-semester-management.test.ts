@@ -481,6 +481,64 @@ describe('isolated six-semester batch management workflows (PGlite only)', () =>
     expect(permission.rows[0].present).toBe(true);
   });
 
+  it('scopes empty-batch requirements by the creator department for view, draft, and publish', async () => {
+    const caAdmin = await accessTokenFor(db!, 'empty-batch-ca-admin@example.invalid', 'DEPARTMENT_ADMIN', ['CA']);
+    const commAdmin = await accessTokenFor(db!, 'empty-batch-comm-admin@example.invalid', 'DEPARTMENT_ADMIN', ['COMM']);
+    const createEmptyBatch = async (token: string, suffix: string) => {
+      const response = await client.post('/api/v1/batches', {
+        batchCode: `EMPTY-${suffix}`, name: `Empty ${suffix} Batch`, startYear: 2038,
+        endYear: 2041, totalSemesters: 6, initialSemesterNumber: 1,
+      }, token);
+      expect(response.status).toBe(201);
+      const slots = await db!.query<{ id: string }>(
+        'SELECT id FROM batch_semesters WHERE batch_id = $1 ORDER BY id', [response.body.data.id],
+      );
+      expect(slots.rows).toHaveLength(6);
+      const volunteers = await db!.query<{ count: number }>(
+        'SELECT COUNT(*)::int AS count FROM volunteers WHERE batch_id = $1', [response.body.data.id],
+      );
+      expect(volunteers.rows[0].count).toBe(0);
+      return { batchId: response.body.data.id, slots: slots.rows };
+    };
+
+    const caBatch = await createEmptyBatch(caAdmin.token, 'CA');
+    const commBatch = await createEmptyBatch(commAdmin.token, 'COMM');
+    const caRequirements = await client.get('/api/v1/eligibility/requirements', caAdmin.token);
+    expect(caRequirements.status).toBe(200);
+    expect(caRequirements.body.data.map((row: { batch_semester_id: string }) => row.batch_semester_id))
+      .toEqual(expect.arrayContaining(caBatch.slots.map((row) => row.id)));
+    expect(caRequirements.body.data.some((row: { batch_id: string }) => row.batch_id === commBatch.batchId)).toBe(false);
+    const commRequirements = await client.get('/api/v1/eligibility/requirements', commAdmin.token);
+    expect(commRequirements.status).toBe(200);
+    expect(commRequirements.body.data.some((row: { batch_id: string }) => row.batch_id === caBatch.batchId)).toBe(false);
+
+    const caDraft = await client.post('/api/v1/eligibility/requirements/drafts', {
+      batchSemesterId: caBatch.slots[0].id, minApprovedActivities: 3,
+    }, caAdmin.token);
+    expect(caDraft.status).toBe(201);
+    const caPublished = await client.post(
+      `/api/v1/eligibility/requirements/versions/${caDraft.body.data.versionId}/publish`, {}, caAdmin.token,
+    );
+    expect(caPublished.status).toBe(200);
+    expect(caPublished.body.data.recalculatedCount).toBe(0);
+
+    const commDraft = await client.post('/api/v1/eligibility/requirements/drafts', {
+      batchSemesterId: commBatch.slots[0].id, minApprovedActivities: 2,
+    }, commAdmin.token);
+    expect(commDraft.status).toBe(201);
+    const deniedDraft = await client.post('/api/v1/eligibility/requirements/drafts', {
+      batchSemesterId: commBatch.slots[0].id, minApprovedActivities: 4,
+    }, caAdmin.token);
+    expect(deniedDraft.status).toBe(404);
+    const deniedPublish = await client.post(
+      `/api/v1/eligibility/requirements/versions/${commDraft.body.data.versionId}/publish`, {}, caAdmin.token,
+    );
+    expect(deniedPublish.status).toBe(404);
+
+    const superAdminRequirements = await client.get('/api/v1/eligibility/requirements', adminToken);
+    expect(superAdminRequirements.body.data.some((row: { batch_id: string }) => row.batch_id === commBatch.batchId)).toBe(true);
+  });
+
   it('calculates credit eligibility independently for each semester policy', async () => {
     const volunteer = await createVolunteer(db!);
     const slots = await db!.query<{ id: string; semester_number: number }>(
@@ -496,7 +554,7 @@ describe('isolated six-semester batch management workflows (PGlite only)', () =>
         `INSERT INTO credit_requirements (name, batch_id, semester_id, batch_semester_id, min_approved_activities, require_icrc_certificate, is_active)
          SELECT 'Isolated semester test', batch_id, semester_id, id, $2, FALSE, TRUE
          FROM batch_semesters WHERE id = $1
-         ON CONFLICT (batch_semester_id) DO UPDATE SET min_approved_activities = EXCLUDED.min_approved_activities
+         ON CONFLICT (batch_semester_id) DO UPDATE SET min_approved_activities = EXCLUDED.min_approved_activities, is_active = TRUE
          RETURNING id`, [slot.id, minimum],
       );
       await db!.query(
@@ -523,5 +581,218 @@ describe('isolated six-semester batch management workflows (PGlite only)', () =>
     expect(stored.rows.map((row) => [Number(row.semester_number), row.status])).toEqual([
       [2, 'ELIGIBLE'], [3, 'NOT_ELIGIBLE'],
     ]);
+  });
+
+  it('uses the calculator minimum fallback for requirement management, including new batches', async () => {
+    const batchId = await createBatchWithCurrentSemester(db!, adminId, 1, 91);
+    const batchCode = (await db!.query<{ batch_code: string }>(
+      'SELECT batch_code FROM academic_batches WHERE id = $1', [batchId],
+    )).rows[0].batch_code;
+    const volunteer = await createVolunteer(db!, { batchCode });
+    const activity = await db!.query<{ category_id: string }>(
+      'SELECT id AS category_id FROM event_categories ORDER BY name LIMIT 1',
+    );
+    const activityEvent = await db!.query<{ id: string }>(
+      `INSERT INTO events (title, description, category_id, event_date, location, status, created_by)
+       VALUES ('Legacy parity activity', 'One verified activity for minimum compatibility.', $1, NOW(), 'PGlite Test', 'COMPLETED', $2)
+       RETURNING id`, [activity.rows[0].category_id, adminId],
+    );
+    await db!.query(
+      `INSERT INTO event_batch_semesters (event_id, batch_id, semester_id, batch_semester_id)
+       SELECT $1, batch_id, semester_id, id FROM batch_semesters WHERE id = $2`,
+      [activityEvent.rows[0].id, volunteer.currentBatchSemesterId],
+    );
+    const attendance = await db!.query<{ id: string }>(
+      `INSERT INTO attendance_records (event_id, volunteer_id, batch_semester_id, method, status, marked_by)
+       VALUES ($1, $2, $3, 'MANUAL', 'PRESENT', $4) RETURNING id`,
+      [activityEvent.rows[0].id, volunteer.id, volunteer.currentBatchSemesterId, adminId],
+    );
+    await db!.query(
+      `INSERT INTO volunteer_activities (volunteer_id, event_id, batch_semester_id, attendance_id, status, credits_earned)
+       VALUES ($1, $2, $3, $4, 'APPROVED', 1)`,
+      [volunteer.id, activityEvent.rows[0].id, volunteer.currentBatchSemesterId, attendance.rows[0].id],
+    );
+    const slot = (await db!.query<{ semester_number: number }>(
+      'SELECT s.semester_number FROM batch_semesters bs JOIN semesters s ON s.id = bs.semester_id WHERE bs.id = $1',
+      [volunteer.currentBatchSemesterId],
+    )).rows[0];
+    expect(Number(slot.semester_number)).toBe(1);
+
+    const checkRequirement = async (minimum: number, source: string) => {
+      const response = await client.get('/api/v1/eligibility/requirements', adminToken);
+      expect(response.status).toBe(200);
+      const item = response.body.data.find((row: { batch_semester_id: string }) => row.batch_semester_id === volunteer.currentBatchSemesterId);
+      expect(item.effective_minimum).toBe(minimum);
+      expect(item.effective_minimum_source).toBe(source);
+      const calculation = await recalculateVolunteerEligibility(db!, volunteer.id, volunteer.currentBatchSemesterId);
+      expect(calculation.breakdown.activitiesRequired).toBe(minimum);
+    };
+
+    await db!.query("UPDATE system_settings SET value_json = '4'::jsonb WHERE key = 'default_min_activities'");
+    await checkRequirement(4, 'INSTITUTIONAL_DEFAULT');
+
+    const legacy = await db!.query<{ id: string }>(
+      `INSERT INTO credit_requirements (name, batch_id, semester_id, batch_semester_id, min_approved_activities, require_icrc_certificate, is_active)
+       SELECT 'Fallback precedence test', batch_id, semester_id, id, 1, FALSE, FALSE
+       FROM batch_semesters WHERE id = $1 RETURNING id`,
+      [volunteer.currentBatchSemesterId],
+    );
+    await checkRequirement(4, 'INSTITUTIONAL_DEFAULT');
+    await db!.query('UPDATE credit_requirements SET is_active = TRUE WHERE id = $1', [legacy.rows[0].id]);
+    await checkRequirement(1, 'ACTIVE_LEGACY');
+    expect((await recalculateVolunteerEligibility(db!, volunteer.id, volunteer.currentBatchSemesterId)).status).toBe('ELIGIBLE');
+    await db!.query(
+      `INSERT INTO credit_requirement_versions (requirement_id, version_number, state, configuration)
+       VALUES ($1, 1, 'PUBLISHED', '{"minApprovedActivities":1}'::jsonb)`,
+      [legacy.rows[0].id],
+    );
+    await checkRequirement(1, 'ACTIVE_LEGACY');
+    expect((await recalculateVolunteerEligibility(db!, volunteer.id, volunteer.currentBatchSemesterId)).status).toBe('ELIGIBLE');
+    await db!.query(
+      `INSERT INTO credit_requirement_versions (requirement_id, version_number, state, configuration)
+       VALUES ($1, 2, 'PUBLISHED', '{"minApprovedActivities":3}'::jsonb)`,
+      [legacy.rows[0].id],
+    );
+    // Until an administrator explicitly publishes a new draft, the base
+    // calculator's active legacy value remains authoritative.
+    await checkRequirement(1, 'ACTIVE_LEGACY');
+    expect((await recalculateVolunteerEligibility(db!, volunteer.id, volunteer.currentBatchSemesterId)).status).toBe('ELIGIBLE');
+
+    const draft = await client.post('/api/v1/eligibility/requirements/drafts', {
+      batchSemesterId: volunteer.currentBatchSemesterId, minApprovedActivities: 5,
+    }, adminToken);
+    expect(draft.status).toBe(201);
+    await checkRequirement(1, 'ACTIVE_LEGACY');
+    const published = await client.post(
+      `/api/v1/eligibility/requirements/versions/${draft.body.data.versionId}/publish`, {}, adminToken,
+    );
+    expect(published.status).toBe(200);
+    const synchronized = await db!.query<{ min_approved_activities: number; is_active: boolean }>(
+      'SELECT min_approved_activities, is_active FROM credit_requirements WHERE id = $1', [legacy.rows[0].id],
+    );
+    expect(synchronized.rows[0]).toMatchObject({ min_approved_activities: 5, is_active: true });
+    await checkRequirement(5, 'ACTIVE_LEGACY');
+
+    await db!.query('UPDATE credit_requirements SET is_active = FALSE WHERE id = $1', [legacy.rows[0].id]);
+    await checkRequirement(4, 'INSTITUTIONAL_DEFAULT');
+    const inactiveCalculation = await recalculateVolunteerEligibility(db!, volunteer.id, volunteer.currentBatchSemesterId);
+    expect(inactiveCalculation.requirementId).toBeNull();
+    await db!.query("DELETE FROM system_settings WHERE key = 'default_min_activities'");
+    await checkRequirement(2, 'INSTITUTIONAL_DEFAULT');
+  });
+
+  it('continues enforcing configured category and compulsory-event eligibility checks', async () => {
+    const volunteer = await createVolunteer(db!);
+    const requiredCategory = await db!.query<{ id: string }>(
+      'SELECT id FROM event_categories ORDER BY name LIMIT 1',
+    );
+    const requirement = await db!.query<{ id: string }>(
+      `INSERT INTO credit_requirements (name, batch_id, semester_id, batch_semester_id, min_approved_activities, require_icrc_certificate, is_active)
+       SELECT 'Existing policy regression', batch_id, semester_id, id, 0, FALSE, TRUE
+       FROM batch_semesters WHERE id = $1
+       ON CONFLICT (batch_semester_id) DO UPDATE SET min_approved_activities = 0, is_active = TRUE
+       RETURNING id`,
+      [volunteer.currentBatchSemesterId],
+    );
+    await db!.query(
+      `INSERT INTO credit_requirement_rules (requirement_id, rule_type, category_id, threshold_value, description)
+       VALUES ($1, 'REQUIRED_CATEGORY', $2, 1, 'Required category participation')`,
+      [requirement.rows[0].id, requiredCategory.rows[0].id],
+    );
+    const event = await db!.query<{ id: string }>(
+      `INSERT INTO events (title, description, category_id, event_date, location, status, is_compulsory, semester_applicability, created_by)
+       VALUES ('Existing compulsory policy regression', 'Preserves current eligibility policy.', $1, NOW(), 'PGlite Test', 'PUBLISHED', TRUE, 'CUSTOM', $2)
+       RETURNING id`,
+      [requiredCategory.rows[0].id, adminId],
+    );
+    await db!.query(
+      `INSERT INTO event_batch_semesters (event_id, batch_id, semester_id, batch_semester_id)
+       SELECT $1, batch_id, semester_id, id FROM batch_semesters WHERE id = $2`,
+      [event.rows[0].id, volunteer.currentBatchSemesterId],
+    );
+    await db!.query(
+      `INSERT INTO credit_requirement_versions (requirement_id, version_number, state, configuration)
+       VALUES ($1, 1, 'PUBLISHED', '{"minApprovedActivities":0}'::jsonb)`,
+      [requirement.rows[0].id],
+    );
+
+    const calculation = await recalculateVolunteerEligibility(db!, volunteer.id, volunteer.currentBatchSemesterId);
+    expect(calculation.status).toBe('NOT_ELIGIBLE');
+    expect(calculation.breakdown.rulesEvaluated).toEqual(expect.arrayContaining([
+      expect.objectContaining({ description: 'Required category participation', met: false, target: 1 }),
+      expect.objectContaining({ description: 'Compulsory event: Existing compulsory policy regression', met: false, target: 1 }),
+    ]));
+    expect(calculation.breakdown.missingItems).toContain('Required category participation');
+    expect(calculation.breakdown.missingItems).toContain('Compulsory event pending: Existing compulsory policy regression');
+
+    // A published version cannot activate rules from a legacy requirement that
+    // the base calculator considered inactive. Compulsory checks remain active.
+    await db!.query('UPDATE credit_requirements SET is_active = FALSE WHERE id = $1', [requirement.rows[0].id]);
+    await db!.query("UPDATE system_settings SET value_json = '0'::jsonb WHERE key = 'default_min_activities'");
+    const inactiveCalculation = await recalculateVolunteerEligibility(db!, volunteer.id, volunteer.currentBatchSemesterId);
+    expect(inactiveCalculation.requirementId).toBeNull();
+    expect(inactiveCalculation.breakdown.rulesEvaluated).not.toContainEqual(
+      expect.objectContaining({ description: 'Required category participation' }),
+    );
+    expect(inactiveCalculation.breakdown.rulesEvaluated).toContainEqual(
+      expect.objectContaining({ description: 'Compulsory event: Existing compulsory policy regression', met: false }),
+    );
+    expect(inactiveCalculation.status).toBe('NOT_ELIGIBLE');
+  });
+
+  it('keeps certificate absence irrelevant and historical eligibility snapshots unchanged', async () => {
+    const volunteer = await createVolunteer(db!);
+    const requirement = await db!.query<{ id: string }>(
+      `INSERT INTO credit_requirements (name, batch_id, semester_id, batch_semester_id, min_approved_activities, require_icrc_certificate, is_active)
+       SELECT 'Certificate bypass parity', batch_id, semester_id, id, 1, FALSE, TRUE
+       FROM batch_semesters WHERE id = $1
+       ON CONFLICT (batch_semester_id) DO UPDATE SET min_approved_activities = 1, is_active = TRUE
+       RETURNING id`, [volunteer.currentBatchSemesterId],
+    );
+    const category = await db!.query<{ id: string }>('SELECT id FROM event_categories ORDER BY name LIMIT 1');
+    const event = await db!.query<{ id: string }>(
+      `INSERT INTO events (title, description, category_id, event_date, location, status, created_by)
+       VALUES ('Certificate bypass activity', 'One qualifying participation.', $1, NOW(), 'PGlite Test', 'COMPLETED', $2)
+       RETURNING id`, [category.rows[0].id, adminId],
+    );
+    await db!.query(
+      `INSERT INTO event_batch_semesters (event_id, batch_id, semester_id, batch_semester_id)
+       SELECT $1, batch_id, semester_id, id FROM batch_semesters WHERE id = $2`,
+      [event.rows[0].id, volunteer.currentBatchSemesterId],
+    );
+    const attendance = await db!.query<{ id: string }>(
+      `INSERT INTO attendance_records (event_id, volunteer_id, batch_semester_id, method, status, marked_by)
+       VALUES ($1, $2, $3, 'MANUAL', 'PRESENT', $4) RETURNING id`,
+      [event.rows[0].id, volunteer.id, volunteer.currentBatchSemesterId, adminId],
+    );
+    await db!.query(
+      `INSERT INTO volunteer_activities (volunteer_id, event_id, batch_semester_id, attendance_id, status, credits_earned)
+       VALUES ($1, $2, $3, $4, 'APPROVED', 1)`,
+      [volunteer.id, event.rows[0].id, volunteer.currentBatchSemesterId, attendance.rows[0].id],
+    );
+    const snapshot = await db!.query<{ id: string }>(
+      `INSERT INTO eligibility_records (volunteer_id, batch_semester_id, requirement_id, status,
+         activities_completed, activities_required, certificate_completed, certificate_required,
+         breakdown_json, is_snapshot, snapshot_reason)
+       VALUES ($1, $2, $3, 'NOT_ELIGIBLE', 7, 9, FALSE, TRUE, '{"historical":true}'::jsonb, TRUE, 'pre-existing certificate snapshot')
+       RETURNING id`, [volunteer.id, volunteer.currentBatchSemesterId, requirement.rows[0].id],
+    );
+    const before = await db!.query('SELECT * FROM eligibility_records WHERE id = $1', [snapshot.rows[0].id]);
+    const certificateCount = await db!.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS count FROM certificates WHERE volunteer_id = $1 AND batch_semester_id = $2',
+      [volunteer.id, volunteer.currentBatchSemesterId],
+    );
+    expect(Number(certificateCount.rows[0].count)).toBe(0);
+
+    const calculation = await recalculateVolunteerEligibility(db!, volunteer.id, volunteer.currentBatchSemesterId);
+    expect(calculation.status).toBe('ELIGIBLE');
+    const live = await db!.query<{ certificate_completed: boolean; certificate_required: boolean }>(
+      `SELECT certificate_completed, certificate_required FROM eligibility_records
+       WHERE volunteer_id = $1 AND batch_semester_id = $2 AND is_snapshot = FALSE`,
+      [volunteer.id, volunteer.currentBatchSemesterId],
+    );
+    expect(live.rows[0]).toEqual({ certificate_completed: false, certificate_required: false });
+    const after = await db!.query('SELECT * FROM eligibility_records WHERE id = $1', [snapshot.rows[0].id]);
+    expect(after.rows).toEqual(before.rows);
   });
 });

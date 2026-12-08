@@ -10,7 +10,6 @@ import { announcementsRouter } from './routes/announcements.routes.js';
 import { attendanceRouter } from './routes/attendance.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { batchesRouter } from './routes/batches.routes.js';
-import { bloodConnectRouter } from './routes/blood-connect.routes.js';
 import { convenorsRouter } from './routes/convenors.routes.js';
 import { dashboardRouter } from './routes/dashboard.routes.js';
 import { departmentsRouter } from './routes/departments.routes.js';
@@ -121,17 +120,6 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
     app.use('/api/v1/auth/register', volunteerRegistrationLimiter);
     app.use('/api/v1/auth/registration-status', authLimiter);
 
-    app.use('/api/v1/blood-connect/directory', rateLimit({
-      windowMs: 60 * 1000,
-      max: 60,
-      standardHeaders: true,
-      legacyHeaders: false,
-      message: {
-        success: false,
-        error: { code: 'BLOOD_CONNECT_RATE_LIMITED', message: 'Too many donor directory searches. Please wait before searching again.' },
-      },
-    }));
-
     const apiLimiter = rateLimit({
       windowMs: 60 * 1000,
       max: 300,
@@ -205,7 +193,6 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
   app.use('/api/v1/departments', departmentsRouter);
   app.use('/api/v1/diagnostics', diagnosticsRouter);
   app.use('/api/v1/volunteers', volunteersRouter);
-  app.use('/api/v1/blood-connect', bloodConnectRouter);
   app.use('/api/v1/batches', batchesRouter);
   app.use('/api/v1/events', eventsRouter);
   app.use('/api/v1/attendance', attendanceRouter);

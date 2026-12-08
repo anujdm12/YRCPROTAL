@@ -30,6 +30,30 @@ function parseConfiguration(value: unknown): RequirementConfig {
   };
 }
 
+export type MinimumRequirementSource = 'PUBLISHED' | 'ACTIVE_LEGACY' | 'INSTITUTIONAL_DEFAULT';
+
+export function resolveEffectiveMinimum(
+  publishedConfiguration: unknown,
+  legacyMinimum: number | null | undefined,
+  legacyIsActive: boolean,
+  defaultSetting: unknown,
+): { minimum: number; source: MinimumRequirementSource } {
+  if (legacyIsActive && legacyMinimum !== null && legacyMinimum !== undefined) {
+    return { minimum: Number(legacyMinimum), source: 'ACTIVE_LEGACY' };
+  }
+  // Published versions are retained as configuration history, but an inactive
+  // legacy row was ignored by the base calculator. Do not make that version
+  // effective until an explicit publish activates and synchronizes the row.
+  const publishedMinimum = parseConfiguration(publishedConfiguration).minApprovedActivities;
+  if (legacyIsActive && publishedMinimum !== undefined) {
+    return { minimum: publishedMinimum, source: 'PUBLISHED' };
+  }
+  if (typeof defaultSetting === 'number') {
+    return { minimum: Number(defaultSetting), source: 'INSTITUTIONAL_DEFAULT' };
+  }
+  return { minimum: 2, source: 'INSTITUTIONAL_DEFAULT' };
+}
+
 /** Recalculates one volunteer against only the selected batch-semester's published configuration. */
 export async function recalculateVolunteerEligibility(
   db: DbClient,
@@ -66,26 +90,39 @@ export async function recalculateVolunteerEligibility(
   );
   if (!reqRes.rows[0]) throw new Error('Batch semester not found while calculating eligibility.');
 
-  const requirementId = reqRes.rows[0].id ?? null;
-  const config = parseConfiguration(reqRes.rows[0].published_configuration);
-  // Existing policies remain effective until an administrator publishes a version.
-  const activitiesRequired = config.minApprovedActivities ?? reqRes.rows[0].min_approved_activities ?? 0;
+  const hasActiveLegacyConfiguration = Boolean(reqRes.rows[0].id) && Boolean(reqRes.rows[0].is_active);
+  // Match the base calculator: only an active legacy requirement supplies
+  // category rules. Published versions cannot activate an inactive row.
+  const requirementId = hasActiveLegacyConfiguration ? reqRes.rows[0].id : null;
+  let defaultSetting: unknown;
+  if (!hasActiveLegacyConfiguration) {
+    const settings = await db.query<{ value_json: unknown }>(
+      `SELECT value_json FROM system_settings WHERE key = 'default_min_activities'`,
+    );
+    defaultSetting = settings.rows[0]?.value_json;
+  }
+  const { minimum: activitiesRequired } = resolveEffectiveMinimum(
+    reqRes.rows[0].published_configuration,
+    reqRes.rows[0].min_approved_activities,
+    hasActiveLegacyConfiguration,
+    defaultSetting,
+  );
 
   const actRes = await db.query<{
     event_id: string;
+    category_id: string;
     title: string;
     category_name: string;
     event_date: Date;
     credits_earned: number;
   }>(
     `SELECT DISTINCT ON (va.event_id)
-            va.event_id, e.title, ec.name AS category_name, e.event_date, va.credits_earned
+            va.event_id, e.title, e.category_id, ec.name AS category_name,
+            e.event_date, va.credits_earned
      FROM volunteer_activities va
      JOIN events e ON e.id = va.event_id
      JOIN event_categories ec ON ec.id = e.category_id
      JOIN attendance_records ar ON ar.id = va.attendance_id
-     JOIN event_batch_semesters mapping
-       ON mapping.event_id = va.event_id AND mapping.batch_semester_id = va.batch_semester_id
      WHERE va.volunteer_id = $1
        AND va.batch_semester_id = $2
        AND va.status = 'APPROVED'
@@ -96,21 +133,54 @@ export async function recalculateVolunteerEligibility(
 
   const activitiesCompleted = actRes.rows.length;
   const creditsEarned = actRes.rows.reduce((sum, row) => sum + Number(row.credits_earned || 1), 0);
-  const hasPublishedConfiguration = config.minApprovedActivities !== undefined;
-  const hasLegacyConfiguration = Boolean(requirementId) && Boolean(reqRes.rows[0].is_active) && !hasPublishedConfiguration;
-  const requirementConfigured = hasPublishedConfiguration || hasLegacyConfiguration;
-  const eligible = requirementConfigured && activitiesCompleted >= activitiesRequired;
-  const missingItems = !requirementConfigured
-    ? ['No published activity requirements are configured for this semester.']
-    : eligible ? [] : [`Complete ${activitiesRequired - activitiesCompleted} more required activities (${activitiesCompleted}/${activitiesRequired})`];
-  const rulesEvaluated = [{
-    description: requirementConfigured
-      ? `Participate in at least ${activitiesRequired} configured activities for this semester`
-      : 'Published activity requirements for this semester',
-    met: eligible,
+  const rulesEvaluated: EligibilityBreakdown['rulesEvaluated'] = [];
+  const missingItems: string[] = [];
+  if (activitiesCompleted < activitiesRequired) {
+    missingItems.push(`Complete ${activitiesRequired - activitiesCompleted} more approved YRC activity/activities (${activitiesCompleted}/${activitiesRequired})`);
+  }
+  rulesEvaluated.push({
+    description: `Participate in at least ${activitiesRequired} approved YRC activities`,
+    met: activitiesCompleted >= activitiesRequired,
     current: activitiesCompleted,
     target: activitiesRequired,
-  }];
+  });
+
+  let extraRulesMet = true;
+  if (requirementId) {
+    const customRules = await db.query<{
+      rule_type: string; category_id: string | null; threshold_value: number; description: string;
+    }>(
+      `SELECT rule_type, category_id, threshold_value, description
+       FROM credit_requirement_rules WHERE requirement_id = $1`, [requirementId],
+    );
+    for (const rule of customRules.rows) {
+      if (rule.rule_type !== 'REQUIRED_CATEGORY' || !rule.category_id) continue;
+      const count = actRes.rows.filter((activity) => activity.category_id === rule.category_id).length;
+      const met = count >= rule.threshold_value;
+      if (!met) { extraRulesMet = false; missingItems.push(rule.description); }
+      rulesEvaluated.push({ description: rule.description, met, current: count, target: rule.threshold_value });
+    }
+  }
+
+  const compulsory = await db.query<{ event_id: string; title: string }>(
+    `SELECT e.id AS event_id, e.title
+     FROM events e
+     JOIN event_batch_semesters ebs ON ebs.event_id = e.id
+     JOIN volunteers v ON v.id = $1
+     WHERE ebs.batch_semester_id = $2 AND e.is_compulsory = TRUE
+       AND e.status IN ('PUBLISHED', 'COMPLETED')
+       AND (e.department_id IS NULL OR e.department_id = v.department_id
+         OR EXISTS (SELECT 1 FROM event_departments ed WHERE ed.event_id = e.id AND ed.department_id = v.department_id))`,
+    [volunteerId, batchSemesterId],
+  );
+  const attendedEventIds = new Set(actRes.rows.map((activity) => activity.event_id));
+  for (const event of compulsory.rows) {
+    const met = attendedEventIds.has(event.event_id);
+    if (!met) { extraRulesMet = false; missingItems.push(`Compulsory event pending: ${event.title}`); }
+    rulesEvaluated.push({ description: `Compulsory event: ${event.title}`, met, current: met ? 1 : 0, target: 1 });
+  }
+
+  const eligible = activitiesCompleted >= activitiesRequired && extraRulesMet;
   const breakdown: EligibilityBreakdown = {
     activitiesCompleted,
     activitiesRequired,

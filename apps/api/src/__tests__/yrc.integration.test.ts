@@ -805,7 +805,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(volAttempt.status).toBe(403);
   });
 
-  it('7. Activity participation alone determines eligibility and certificate APIs are retired', async () => {
+  it('7. Eligibility preserves activity minimum, category rules, and compulsory-event checks without certificate enforcement', async () => {
     expect((await client.get('/api/v1/certificates', vol2026Token)).status).toBe(404);
     const statusBefore = await client.get('/api/v1/eligibility/my-status', vol2026Token);
     expect(statusBefore.status).toBe(200);
@@ -860,7 +860,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(csv.text).not.toContain('27BCOM205');
   });
 
-  it('7b. Six semester requirements publish independently and count only their own verified activities', async () => {
+  it('7b. Six-semester requirement versions publish independently without altering other semesters', async () => {
     const stamp = Date.now();
     const batchCode = `CR${stamp}`;
     const batch = await client.post('/api/v1/batches', {

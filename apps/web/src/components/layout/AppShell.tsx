@@ -8,7 +8,6 @@ import {
   Building2,
   CalendarDays,
   ClipboardCheck,
-  Droplets,
   ChevronLeft,
   ChevronRight,
   Layers,
@@ -29,7 +28,6 @@ import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../lib/api';
 import { AmbientBackground, YrcLogo } from '../ui/GlassUI';
-import { BloodConnectOnboardingPrompt } from '../BloodConnectOnboardingPrompt';
 
 interface NavItem {
   to: string;
@@ -133,12 +131,6 @@ export function AppShell() {
       show: hasPermission(PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES),
     },
     {
-      to: '/blood-connect',
-      label: 'Blood Connect',
-      icon: <Droplets className="w-4 h-4" />,
-      show: hasPermission(PERMISSIONS.BLOOD_CONNECT_VIEW_DIRECTORY),
-    },
-    {
       to: '/announcements',
       label: 'Announcements',
       icon: <Bell className="w-4 h-4" />,
@@ -184,7 +176,6 @@ export function AppShell() {
   return (
     <div className="app-frame min-h-screen flex flex-col">
       <AmbientBackground />
-      <BloodConnectOnboardingPrompt />
 
       {/* Dynamic Island Floating Header */}
       <header className="app-header sticky top-3 z-40 px-3 sm:px-6">

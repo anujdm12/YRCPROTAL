@@ -175,8 +175,6 @@ volunteersRouter.post(
         id: string; status: string; department_id: string; full_name: string;
         registration_number: string; course: string; batch_id: string; batch_semester_id: string;
         email: string; mobile_number: string; gender: string | null; password_hash: string;
-        blood_group: string | null; blood_connect_donor_consent: boolean;
-        blood_connect_consent_answered_at: Date | null;
       }>(
         `SELECT * FROM volunteer_applications WHERE id = $1 FOR UPDATE`,
         [applicationId],
@@ -311,19 +309,13 @@ volunteersRouter.post(
         const volunteer = await tx.query<{ id: string }>(
           `INSERT INTO volunteers (
              user_id, full_name, registration_number, department_id, course,
-             batch_id, current_semester_id, email, mobile_number, gender, qr_token, account_status,
-             blood_group, blood_connect_onboarding_completed_at, blood_connect_donor_consent,
-             blood_connect_consent_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'ACTIVE', $12, $13, $14, $15) RETURNING id`,
+             batch_id, current_semester_id, email, mobile_number, gender, qr_token, account_status
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'ACTIVE') RETURNING id`,
           [
             user.rows[0].id, application.full_name, application.registration_number,
             application.department_id, application.course, application.batch_id,
             semester.rows[0].semester_id, application.email, application.mobile_number,
             application.gender, generateQrToken(application.registration_number),
-            application.blood_group,
-            application.blood_connect_consent_answered_at,
-            application.blood_connect_donor_consent,
-            application.blood_connect_donor_consent ? application.blood_connect_consent_answered_at : null,
           ],
         );
         await tx.query(
@@ -632,11 +624,7 @@ volunteersRouter.get(
   asyncHandler(async (req, res) => {
     const volunteerId = z.string().uuid().parse(req.params.id);
     const volRes = await req.db.query<{ department_id: string; user_id: string }>(
-      `SELECT v.id, v.user_id, v.full_name, v.registration_number, v.department_id,
-              v.course, v.batch_id, v.current_semester_id, v.email, v.mobile_number,
-              v.gender, v.qr_token, v.account_status, v.registered_at,
-              v.deactivated_at, v.updated_at,
-              d.code AS department_code, d.name AS department_name,
+      `SELECT v.*, d.code AS department_code, d.name AS department_name,
               ab.batch_code, ab.name AS batch_name,
               s.semester_number, s.label AS semester_label,
               bs.id AS batch_semester_id

@@ -7,7 +7,10 @@ type Config = { minApprovedActivities: number };
 type Slot = {
   batch_semester_id: string; batch_code: string; batch_name: string; semester_label: string;
   semester_number: number; academic_year: string; is_current: boolean; semester_status: string;
-  legacy_minimum: number; published_version_id: string | null; published_version_number: number | null;
+  legacy_minimum: number | null; legacy_is_active: boolean;
+  published_version_id: string | null; published_version_number: number | null;
+  effective_minimum: number;
+  effective_minimum_source: 'PUBLISHED' | 'ACTIVE_LEGACY' | 'INSTITUTIONAL_DEFAULT';
   published_configuration: Config | null; draft_version_id: string | null;
   draft_version_number: number | null; draft_configuration: Config | null;
 };
@@ -41,8 +44,7 @@ export function CreditRequirementManagementPage() {
 
   useEffect(() => {
     if (!slot) return;
-    const config = slot.draft_configuration ?? slot.published_configuration;
-    setMinimum(config?.minApprovedActivities ?? slot.legacy_minimum ?? 0);
+    setMinimum(slot.draft_configuration?.minApprovedActivities ?? slot.effective_minimum);
     setDraftId(slot.draft_version_id);
     setError(''); setMessage('');
   }, [slotId, slots]);
@@ -92,9 +94,15 @@ export function CreditRequirementManagementPage() {
     {slot && <>
       <GlassCard className="flex flex-wrap items-center justify-between gap-3">
         <div><p className="text-xs uppercase tracking-wider text-zinc-400">Currently active requirements</p><h2 className="mt-1 text-lg font-semibold text-white">{slot.batch_code} · Semester {slot.semester_number}</h2>
-          <p className="mt-1 text-sm text-zinc-300">Minimum {slot.published_configuration?.minApprovedActivities ?? slot.legacy_minimum ?? 0} verified activity participations. Any qualifying activity in this semester counts.</p>
+          <p className="mt-1 text-sm text-zinc-300">Effective minimum: {slot.effective_minimum} verified activity participations. Eligibility also follows the configured category and compulsory-event checks.</p>
+          {slot.legacy_is_active && slot.published_configuration && slot.published_configuration.minApprovedActivities !== slot.legacy_minimum && <p role="status" className="mt-2 text-xs text-amber-200">The published version specifies {slot.published_configuration.minApprovedActivities}, while the active legacy requirement is {slot.legacy_minimum}. Existing eligibility continues to use the active legacy value until an administrator explicitly publishes a synchronized version.</p>}
         </div>
-        <StatusBadge status={slot.published_version_id ? `PUBLISHED v${slot.published_version_number}` : 'NOT CONFIGURED'} />
+        <div className="flex flex-wrap items-center gap-2">
+          {slot.published_version_id && <StatusBadge status={`PUBLISHED v${slot.published_version_number}`} />}
+          {slot.legacy_is_active && <StatusBadge status="ACTIVE LEGACY" />}
+          {!slot.published_version_id && !slot.legacy_is_active && <StatusBadge status="INSTITUTIONAL DEFAULT" />}
+          {slot.draft_version_id && <StatusBadge status={`DRAFT v${slot.draft_version_number}`} />}
+        </div>
       </GlassCard>
       <form onSubmit={saveDraft} className="space-y-5">
         <GlassCard className="space-y-4">
@@ -102,7 +110,7 @@ export function CreditRequirementManagementPage() {
           <label className="block max-w-xs text-xs text-zinc-300">Minimum required participations
             <input type="number" min={0} max={20} maxLength={2} value={minimum} onChange={(event) => setMinimum(Number(event.target.value))} className={`${inputCls} mt-1`} />
           </label>
-          <p className="text-sm text-zinc-400">Any verified qualifying YRC activities recorded for this volunteer in this semester count. No activity is mandatory.</p>
+          <p className="text-sm text-zinc-400">Eligibility uses verified activity participations and retains the existing configured category and compulsory-event checks.</p>
           {slot.draft_version_id && <div className="flex items-center gap-2 text-xs text-amber-200"><Clock3 className="h-4 w-4" /> Draft version {slot.draft_version_number} saved and awaiting publication.</div>}
           <div className="flex flex-wrap gap-2"><button type="submit" disabled={saving || !slotId} className={btnSecondaryCls}><Save className="h-4 w-4" /> {saving ? 'Saving…' : 'Save draft'}</button><button type="button" disabled={saving || !draftId} onClick={() => void publish()} className={btnPrimaryCls}><Send className="h-4 w-4" /> {saving ? 'Publishing…' : 'Publish requirements'}</button></div>
         </GlassCard>

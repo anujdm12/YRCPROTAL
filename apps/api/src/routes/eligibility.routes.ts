@@ -10,12 +10,44 @@ import {
 import {
   recalculateBatchSemesterEligibility,
   recalculateVolunteerEligibility,
+  resolveEffectiveMinimum,
   snapshotBatchSemesterEligibility,
 } from '../services/eligibility.service.js';
 import { recordAuditLog } from '../utils/audit.js';
 import { AppError, asyncHandler } from '../utils/errors.js';
 
 export const eligibilityRouter = Router();
+
+function departmentBatchScopeCondition(batchSemesterAlias: 'bs', scopeParameter: string): string {
+  const batchId = `${batchSemesterAlias}.batch_id`;
+  const slotId = `${batchSemesterAlias}.id`;
+  return `(
+    EXISTS (
+      SELECT 1 FROM volunteers cohort
+      WHERE (cohort.batch_id = ${batchId} OR EXISTS (
+        SELECT 1 FROM academic_enrollments ae
+        WHERE ae.volunteer_id = cohort.id AND ae.batch_semester_id = ${slotId}
+      )) AND cohort.department_id = ANY(${scopeParameter}::uuid[])
+    )
+    OR (
+      NOT EXISTS (
+        SELECT 1 FROM volunteers existing_cohort
+        WHERE existing_cohort.batch_id = ${batchId} OR EXISTS (
+          SELECT 1 FROM academic_enrollments existing_enrollment
+          WHERE existing_enrollment.volunteer_id = existing_cohort.id
+            AND existing_enrollment.batch_semester_id = ${slotId}
+        )
+      )
+      AND EXISTS (
+        SELECT 1 FROM academic_batches owned_batch
+        JOIN department_assignments batch_owner
+          ON batch_owner.user_id = owned_batch.created_by AND batch_owner.is_active = TRUE
+        WHERE owned_batch.id = ${batchId}
+          AND batch_owner.department_id = ANY(${scopeParameter}::uuid[])
+      )
+    )
+  )`;
+}
 
 eligibilityRouter.use(requireAuth);
 
@@ -312,7 +344,7 @@ eligibilityRouter.get(
       `SELECT bs.id AS batch_semester_id, bs.batch_id, bs.semester_id, bs.academic_year,
               bs.is_current, bs.status AS semester_status, ab.batch_code, ab.name AS batch_name,
               s.label AS semester_label, s.semester_number, cr.id AS requirement_id,
-              COALESCE(cr.min_approved_activities, 0) AS legacy_minimum,
+              cr.min_approved_activities AS legacy_minimum, cr.is_active AS legacy_is_active,
               published.id AS published_version_id, published.version_number AS published_version_number,
               published.configuration AS published_configuration, published.published_at,
               draft.id AS draft_version_id, draft.version_number AS draft_version_number,
@@ -334,17 +366,29 @@ eligibilityRouter.get(
          ORDER BY v.version_number DESC LIMIT 1
        ) draft ON TRUE
        WHERE s.semester_number BETWEEN 1 AND 6
-         AND ($1::uuid[] IS NULL OR EXISTS (
-           SELECT 1 FROM volunteers cohort
-           WHERE (cohort.batch_id = bs.batch_id OR EXISTS (
-             SELECT 1 FROM academic_enrollments ae
-             WHERE ae.volunteer_id = cohort.id AND ae.batch_semester_id = bs.id
-           )) AND cohort.department_id = ANY($1::uuid[])
-         ))
+         AND ($1::uuid[] IS NULL OR ${departmentBatchScopeCondition('bs', '$1')})
        ORDER BY ab.start_year DESC, s.semester_number, bs.academic_year`,
       [scope],
     );
-    res.json({ success: true, data: result.rows });
+    const settingResult = await req.db.query<{ value_json: unknown }>(
+      `SELECT value_json FROM system_settings WHERE key = 'default_min_activities'`,
+    );
+    const data = result.rows.map((row) => {
+      const effective = resolveEffectiveMinimum(
+        row.published_configuration,
+        row.legacy_minimum,
+        Boolean(row.legacy_is_active),
+        settingResult.rows[0]?.value_json,
+      );
+      return {
+        ...row,
+        legacy_minimum: row.legacy_minimum ?? null,
+        legacy_is_active: Boolean(row.legacy_is_active),
+        effective_minimum: effective.minimum,
+        effective_minimum_source: effective.source,
+      };
+    });
+    res.json({ success: true, data });
   }),
 );
 
@@ -360,13 +404,7 @@ eligibilityRouter.post(
         `SELECT bs.batch_id, bs.semester_id FROM batch_semesters bs
          JOIN semesters s ON s.id = bs.semester_id
          WHERE bs.id = $1 AND s.semester_number BETWEEN 1 AND 6
-           AND ($2::uuid[] IS NULL OR EXISTS (
-             SELECT 1 FROM volunteers cohort
-             WHERE (cohort.batch_id = bs.batch_id OR EXISTS (
-               SELECT 1 FROM academic_enrollments ae
-               WHERE ae.volunteer_id = cohort.id AND ae.batch_semester_id = bs.id
-             )) AND cohort.department_id = ANY($2::uuid[])
-           ))`,
+           AND ($2::uuid[] IS NULL OR ${departmentBatchScopeCondition('bs', '$2')})`,
         [input.batchSemesterId, scope],
       );
       if (!slot.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Semester slot not found or outside your department scope.');
@@ -413,13 +451,7 @@ eligibilityRouter.post(
          JOIN batch_semesters bs ON bs.id = requirement.batch_semester_id
          JOIN semesters s ON s.id = bs.semester_id
          WHERE version.id = $1 AND s.semester_number BETWEEN 1 AND 6
-           AND ($2::uuid[] IS NULL OR EXISTS (
-             SELECT 1 FROM volunteers cohort
-             WHERE (cohort.batch_id = bs.batch_id OR EXISTS (
-               SELECT 1 FROM academic_enrollments ae
-               WHERE ae.volunteer_id = cohort.id AND ae.batch_semester_id = bs.id
-             )) AND cohort.department_id = ANY($2::uuid[])
-           ))`,
+           AND ($2::uuid[] IS NULL OR ${departmentBatchScopeCondition('bs', '$2')})`,
         [versionId, scope],
       );
       const draft = version.rows[0];

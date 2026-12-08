@@ -43,7 +43,6 @@ export const PERMISSIONS = {
   REPORTS_EXPORT_DEPARTMENT: 'reports:export_department',
   SETTINGS_MANAGE: 'settings:manage',
   AUDIT_LOGS_VIEW: 'audit_logs:view',
-  BLOOD_CONNECT_VIEW_DIRECTORY: 'blood_connect:view_directory',
 } as const;
 
 export type PermissionCode = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -60,10 +59,6 @@ export const mobileNumberSchema = z
   .refine((mobile) => (mobile.match(/\d/g) ?? []).length >= 10, 'Enter a valid mobile number')
   .refine((mobile) => mobile.replace(/[^0-9+]/g, '').length <= 30, 'Mobile number is too long');
 
-export const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'UNKNOWN'] as const;
-export const bloodGroupSchema = z.enum(BLOOD_GROUPS);
-export const donorAvailabilitySchema = z.enum(['AVAILABLE', 'UNAVAILABLE', 'NOT_CONFIRMED']);
-
 export const selfRegisterVolunteerSchema = z.object({
   fullName: z.string().trim().min(2).max(150),
   dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -73,8 +68,6 @@ export const selfRegisterVolunteerSchema = z.object({
     batchId: z.string().uuid('Select a valid academic batch').optional(),
   email: z.string().trim().email().refine((email) => email.toLowerCase().endsWith('@kristujayanti.com'), 'Use your KJU university email ending in @kristujayanti.com'),
   mobileNumber: mobileNumberSchema,
-  bloodGroup: bloodGroupSchema.optional(),
-  bloodConnectDonorConsent: z.boolean().optional(),
   gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
   password: z.string().min(8, 'Password must be at least 8 characters').max(128),
   confirmPassword: z.string().min(8).max(128),
@@ -82,15 +75,6 @@ export const selfRegisterVolunteerSchema = z.object({
 }).refine((input) => input.password === input.confirmPassword, {
   message: 'Passwords do not match.',
   path: ['confirmPassword'],
-});
-
-export const bloodConnectProfileSchema = z.object({
-  bloodGroup: bloodGroupSchema.optional(),
-  donorConsent: z.boolean().optional(),
-  availability: donorAvailabilitySchema.optional(),
-  lastDonationDate: z.string().date().nullable().optional(),
-}).refine((input) => Object.values(input).some((value) => value !== undefined), {
-  message: 'Provide at least one Blood Connect profile field to update.',
 });
 
 export const createDepartmentSchema = z.object({

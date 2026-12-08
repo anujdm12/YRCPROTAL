@@ -210,7 +210,7 @@ export function UsersPage() {
             <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-100">
               <p className="font-semibold">This action cannot be undone.</p>
               <p className="mt-1 text-xs text-rose-100/80">
-                The account for {deleteTarget.full_name} ({deleteTarget.email}) will be permanently removed. A volunteer profile can be deleted only when no retained attendance, enrollment, eligibility, or other institutional history depends on it. Linked history will never be deleted.
+                The account for {deleteTarget.full_name} ({deleteTarget.email}) will be permanently removed. A volunteer profile can be deleted only when no retained attendance, enrollment, eligibility, certificate, or other institutional history depends on it. Linked history will never be deleted.
               </p>
             </div>
             <label className="block text-xs font-medium text-zinc-300">
