@@ -27,11 +27,11 @@ yrc-sys-2.0/
 ```
 
 ### Core Architectural Principles
-1. **Single-Institution Integrity:** Kristu Jayanti University (KJU), Bengaluru is permanently embedded in institutional headers, certificates, reports, and system settings. No multi-tenant SaaS abstraction leaks.
+1. **Single-Institution Integrity:** Kristu Jayanti University (KJU), Bengaluru is permanently embedded in institutional headers, reports, and system settings. No multi-tenant SaaS abstraction leaks.
 2. **Server-Side Authority:** All RBAC checks, department isolation boundaries, QR attendance validation, batch-semester mapping, and credit eligibility calculations are enforced strictly on the backend inside PostgreSQL transactions.
 3. **Batch-Relative Semester Mapping:** Events never belong to a single global semester. `event_batch_semesters` maps `(event_id, batch_id, semester_id, batch_semester_id)` so one event (e.g., Blood Donation Camp on 2026-09-15) can count as **3rd Semester** for the **2026 Batch** and **1st Semester** for the **2027 Batch**.
-4. **Non-Destructive Historical Retention:** Deactivating or suspending a volunteer sets account status flags while preserving all `academic_enrollments`, `attendance_records`, `volunteer_activities`, `certificates`, `eligibility_records`, and `audit_logs`.
-5. **Dynamic Credit Eligibility Engine:** Eligibility (`ELIGIBLE` / `NOT_ELIGIBLE`) is dynamically recomputed whenever attendance, certificates, or semester credit rules change, while preserving immutable historical snapshots when a semester closes or is manually snapshotted.
+4. **Non-Destructive Historical Retention:** Deactivating or suspending a volunteer sets account status flags while preserving all `academic_enrollments`, `attendance_records`, `volunteer_activities`, legacy certificate records, `eligibility_records`, and `audit_logs`.
+5. **Dynamic Credit Eligibility Engine:** Eligibility (`ELIGIBLE` / `NOT_ELIGIBLE`) is dynamically recomputed when verified attendance or a published batch-semester activity requirement changes, while preserving immutable historical snapshots when a semester closes or is manually snapshotted.
 
 ---
 
@@ -75,8 +75,7 @@ All API endpoints live under `/api/v1`:
 - `/api/v1/batches` — Academic batches CRUD, semester definitions, batch-semester lifecycle & batch progression
 - `/api/v1/events` — Event categories CRUD, event CRUD, publish/unpublish, batch-semester mappings, participant registration, documentation upload, event analytics
 - `/api/v1/attendance` — QR scan validation & marking, manual attendance marking, bulk attendance, attendance corrections with mandatory reason & audit trail, volunteer/department history
-- `/api/v1/certificates` — Volunteer certificate submission (e.g. ICRC), coordinator/admin verification/rejection
-- `/api/v1/eligibility` — Configurable credit requirements & rules, automatic recalculation, volunteer eligibility view (`ELIGIBLE`/`NOT_ELIGIBLE`), admin detailed breakdown, historical snapshots
+- `/api/v1/eligibility` — Versioned batch-semester activity requirements, automatic recalculation, volunteer eligibility view (`ELIGIBLE`/`NOT_ELIGIBLE`), semester reports, historical snapshots
 - `/api/v1/announcements` — Scoped announcements (University, Department, Batch, Event), scheduling, expiry, read/unread tracking, notifications
 - `/api/v1/reports` — Role-scoped analytics & CSV / XLSX / PDF downloadable reports
 - `/api/v1/settings` — University settings, audit logs viewer, backup/export trigger

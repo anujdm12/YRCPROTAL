@@ -491,18 +491,20 @@ describe('isolated six-semester batch management workflows (PGlite only)', () =>
     );
     const sem2 = slots.rows.find((slot) => Number(slot.semester_number) === 2)!;
     const sem3 = slots.rows.find((slot) => Number(slot.semester_number) === 3)!;
-    await db!.query(
-      `UPDATE credit_requirements
-       SET min_approved_activities = 0, require_icrc_certificate = FALSE
-       WHERE batch_semester_id = $1`,
-      [sem2.id],
-    );
-    await db!.query(
-      `UPDATE credit_requirements
-       SET min_approved_activities = 2, require_icrc_certificate = TRUE
-       WHERE batch_semester_id = $1`,
-      [sem3.id],
-    );
+    for (const [slot, minimum] of [[sem2, 0], [sem3, 2]] as const) {
+      const requirement = await db!.query<{ id: string }>(
+        `INSERT INTO credit_requirements (name, batch_id, semester_id, batch_semester_id, min_approved_activities, require_icrc_certificate, is_active)
+         SELECT 'Isolated semester test', batch_id, semester_id, id, $2, FALSE, TRUE
+         FROM batch_semesters WHERE id = $1
+         ON CONFLICT (batch_semester_id) DO UPDATE SET min_approved_activities = EXCLUDED.min_approved_activities
+         RETURNING id`, [slot.id, minimum],
+      );
+      await db!.query(
+        `INSERT INTO credit_requirement_versions (requirement_id, version_number, state, configuration)
+         VALUES ($1, 1, 'PUBLISHED', $2::jsonb)`,
+        [requirement.rows[0].id, JSON.stringify({ minApprovedActivities: minimum })],
+      );
+    }
 
     const previousTerm = await recalculateVolunteerEligibility(db!, volunteer.id, sem2.id);
     const currentTerm = await recalculateVolunteerEligibility(db!, volunteer.id, sem3.id);

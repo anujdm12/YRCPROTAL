@@ -96,7 +96,7 @@ dashboardRouter.get(
 
     // 2. SUPER ADMIN DASHBOARD
     if (user.role === ROLES.SUPER_ADMIN) {
-      const [counts, deptPerf, recentActivities, upcomingEvents, attentionVols, pendingCerts] =
+      const [counts, deptPerf, recentActivities, upcomingEvents, attentionVols] =
         await Promise.all([
           req.db.query(
             `SELECT
@@ -105,8 +105,7 @@ dashboardRouter.get(
                (SELECT COUNT(*)::int FROM events WHERE status = 'PUBLISHED') AS active_events,
                (SELECT COUNT(*)::int FROM attendance_records WHERE status IN ('PRESENT', 'EXCUSED')) AS total_attendance,
                (SELECT COUNT(*)::int FROM eligibility_records WHERE is_snapshot = FALSE AND status = 'ELIGIBLE') AS eligible_volunteers,
-               (SELECT COUNT(*)::int FROM eligibility_records WHERE is_snapshot = FALSE AND status = 'NOT_ELIGIBLE') AS attention_volunteers,
-               (SELECT COUNT(*)::int FROM certificates WHERE verification_status = 'PENDING') AS pending_certificates`,
+               (SELECT COUNT(*)::int FROM eligibility_records WHERE is_snapshot = FALSE AND status = 'NOT_ELIGIBLE') AS attention_volunteers`,
           ),
           req.db.query(
             `SELECT d.id, d.code, d.name,
@@ -142,23 +141,16 @@ dashboardRouter.get(
           ),
           req.db.query(
             `SELECT v.id, v.full_name, v.registration_number, d.name AS department_name,
-                    er.activities_completed, er.activities_required, er.certificate_completed
+                    er.activities_completed, er.activities_required
              FROM eligibility_records er
              JOIN volunteers v ON v.id = er.volunteer_id
              JOIN departments d ON d.id = v.department_id
              WHERE er.is_snapshot = FALSE AND er.status = 'NOT_ELIGIBLE' AND v.account_status = 'ACTIVE'
              ORDER BY er.activities_completed ASC, v.full_name ASC LIMIT 8`,
           ),
-          req.db.query(
-            `SELECT COUNT(*)::int AS count FROM certificates WHERE verification_status = 'PENDING'`,
-          ),
         ]);
 
       const alerts: Array<{ level: string; message: string }> = [];
-      const pendingCertCount = pendingCerts.rows[0]?.count ?? 0;
-      if (pendingCertCount > 0) {
-        alerts.push({ level: 'warning', message: `${pendingCertCount} ICRC/YRC certificate(s) awaiting verification.` });
-      }
       const lowDepts = deptPerf.rows.filter((d) => d.volunteers > 0 && d.not_eligible > d.eligible);
       for (const ld of lowDepts.slice(0, 3)) {
         alerts.push({
@@ -223,7 +215,7 @@ dashboardRouter.get(
         [deptIds],
       ),
       req.db.query(
-        `SELECT v.id, v.full_name, v.registration_number, er.activities_completed, er.activities_required, er.certificate_completed
+        `SELECT v.id, v.full_name, v.registration_number, er.activities_completed, er.activities_required
          FROM eligibility_records er
          JOIN volunteers v ON v.id = er.volunteer_id
          WHERE v.department_id = ANY($1::uuid[])

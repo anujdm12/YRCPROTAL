@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { PERMISSIONS, ROLES, creditRequirementSchema } from '@yrc/shared';
+import { PERMISSIONS, creditRequirementDraftSchema } from '@yrc/shared';
 import {
   assertDepartmentAccess,
   isSuperAdmin,
@@ -103,7 +103,7 @@ eligibilityRouter.get(
               ab.id AS batch_id, ab.batch_code, bs.academic_year,
               s.id AS semester_id, s.label AS semester_label, s.semester_number,
               er.id AS eligibility_record_id, er.status AS eligibility_status,
-              er.activities_completed, er.activities_required, er.certificate_completed,
+              er.activities_completed, er.activities_required,
               er.calculated_at, er.is_snapshot, er.breakdown_json
        FROM batch_semesters bs
        JOIN semesters s ON s.id = bs.semester_id
@@ -163,7 +163,6 @@ eligibilityRouter.get(
       status: row.account_status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
       activities_completed: row.activities_completed ?? 0,
       activities_required: row.activities_required ?? 0,
-      certificate_completed: Boolean(row.certificate_completed),
       criteria: (typeof row.breakdown_json === 'string' ? JSON.parse(row.breakdown_json) : row.breakdown_json)?.rulesEvaluated ?? [],
       missing_items: (typeof row.breakdown_json === 'string' ? JSON.parse(row.breakdown_json) : row.breakdown_json)?.missingItems ?? [],
       is_snapshot: Boolean(row.is_snapshot),
@@ -179,7 +178,7 @@ eligibilityRouter.get(
         ['Academic Batch', 'academic_batch'], ['Semester', 'semester'],
         ['Credit Eligibility', 'eligibility'], ['Status', 'status'],
         ['Activities', 'activities_completed'], ['Activities Required', 'activities_required'],
-        ['Certificate Verified', 'certificate_completed'], ['Outstanding Criteria', 'missing_items'],
+        ['Outstanding Criteria', 'missing_items'],
       ];
       const csvCell = (value: unknown) => {
         const text = String(value ?? '');
@@ -281,7 +280,10 @@ eligibilityRouter.get(
     }
 
     const rows = await req.db.query(
-      `SELECT er.*, v.full_name, v.registration_number, v.account_status,
+      `SELECT er.id, er.volunteer_id, er.batch_semester_id, er.requirement_id, er.status,
+              er.activities_completed, er.activities_required, er.breakdown_json,
+              er.is_snapshot, er.snapshot_reason, er.calculated_at,
+              v.full_name, v.registration_number, v.account_status,
               d.id AS department_id, d.name AS department_name, d.code AS department_code,
               ab.batch_code, s.label AS semester_label, s.semester_number
        FROM eligibility_records er
@@ -299,99 +301,152 @@ eligibilityRouter.get(
   }),
 );
 
-// List configurable credit requirements
+// Only requirement managers can read or edit these internal configurations.
 eligibilityRouter.get(
-  '/requirements',
-  requirePermission(PERMISSIONS.ELIGIBILITY_VIEW_BREAKDOWN),
-  asyncHandler(async (req, res) => {
-    const reqs = await req.db.query(
-      `SELECT cr.*, ab.batch_code, ab.name AS batch_name, s.label AS semester_label, s.semester_number,
-              COALESCE(
-                JSON_AGG(
-                  JSONB_BUILD_OBJECT(
-                    'id', crr.id, 'ruleType', crr.rule_type, 'categoryId', crr.category_id,
-                    'certificateType', crr.certificate_type, 'thresholdValue', crr.threshold_value,
-                    'description', crr.description
-                  )
-                ) FILTER (WHERE crr.id IS NOT NULL),
-                '[]'::json
-              ) AS rules
-       FROM credit_requirements cr
-       JOIN batch_semesters bs ON bs.id = cr.batch_semester_id
-       JOIN academic_batches ab ON ab.id = bs.batch_id
-       JOIN semesters s ON s.id = bs.semester_id
-       LEFT JOIN credit_requirement_rules crr ON crr.requirement_id = cr.id
-       GROUP BY cr.id, ab.batch_code, ab.name, s.label, s.semester_number
-       ORDER BY ab.start_year DESC, s.semester_number ASC`,
-    );
-    res.json({ success: true, data: reqs.rows });
-  }),
-);
-
-// Configure / update credit requirement for a batch_semester and recalculate all enrolled volunteers
-eligibilityRouter.post(
   '/requirements',
   requirePermission(PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES),
   asyncHandler(async (req, res) => {
-    const input = creditRequirementSchema.parse(req.body);
+    const user = req.authUser!;
+    const scope = isSuperAdmin(user) ? null : user.departmentIds;
+    const result = await req.db.query(
+      `SELECT bs.id AS batch_semester_id, bs.batch_id, bs.semester_id, bs.academic_year,
+              bs.is_current, bs.status AS semester_status, ab.batch_code, ab.name AS batch_name,
+              s.label AS semester_label, s.semester_number, cr.id AS requirement_id,
+              COALESCE(cr.min_approved_activities, 0) AS legacy_minimum,
+              published.id AS published_version_id, published.version_number AS published_version_number,
+              published.configuration AS published_configuration, published.published_at,
+              draft.id AS draft_version_id, draft.version_number AS draft_version_number,
+              draft.configuration AS draft_configuration
+       FROM batch_semesters bs
+       JOIN academic_batches ab ON ab.id = bs.batch_id
+       JOIN semesters s ON s.id = bs.semester_id
+       LEFT JOIN credit_requirements cr ON cr.batch_semester_id = bs.id
+       LEFT JOIN LATERAL (
+         SELECT v.id, v.version_number, v.configuration, v.published_at
+         FROM credit_requirement_versions v
+         WHERE v.requirement_id = cr.id AND v.state = 'PUBLISHED'
+         ORDER BY v.version_number DESC LIMIT 1
+       ) published ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT v.id, v.version_number, v.configuration
+         FROM credit_requirement_versions v
+         WHERE v.requirement_id = cr.id AND v.state = 'DRAFT'
+         ORDER BY v.version_number DESC LIMIT 1
+       ) draft ON TRUE
+       WHERE s.semester_number BETWEEN 1 AND 6
+         AND ($1::uuid[] IS NULL OR EXISTS (
+           SELECT 1 FROM volunteers cohort
+           WHERE (cohort.batch_id = bs.batch_id OR EXISTS (
+             SELECT 1 FROM academic_enrollments ae
+             WHERE ae.volunteer_id = cohort.id AND ae.batch_semester_id = bs.id
+           )) AND cohort.department_id = ANY($1::uuid[])
+         ))
+       ORDER BY ab.start_year DESC, s.semester_number, bs.academic_year`,
+      [scope],
+    );
+    res.json({ success: true, data: result.rows });
+  }),
+);
 
+eligibilityRouter.post(
+  '/requirements/drafts',
+  requirePermission(PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES),
+  asyncHandler(async (req, res) => {
+    const input = creditRequirementDraftSchema.parse(req.body);
+    const user = req.authUser!;
     const result = await req.db.withTransaction(async (tx) => {
-      const bsRes = await tx.query<{ batch_id: string; semester_id: string }>(
-        `SELECT batch_id, semester_id FROM batch_semesters WHERE id = $1`,
-        [input.batchSemesterId],
+      const scope = isSuperAdmin(user) ? null : user.departmentIds;
+      const slot = await tx.query<{ batch_id: string; semester_id: string }>(
+        `SELECT bs.batch_id, bs.semester_id FROM batch_semesters bs
+         JOIN semesters s ON s.id = bs.semester_id
+         WHERE bs.id = $1 AND s.semester_number BETWEEN 1 AND 6
+           AND ($2::uuid[] IS NULL OR EXISTS (
+             SELECT 1 FROM volunteers cohort
+             WHERE (cohort.batch_id = bs.batch_id OR EXISTS (
+               SELECT 1 FROM academic_enrollments ae
+               WHERE ae.volunteer_id = cohort.id AND ae.batch_semester_id = bs.id
+             )) AND cohort.department_id = ANY($2::uuid[])
+           ))`,
+        [input.batchSemesterId, scope],
       );
-      if (!bsRes.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Batch semester not found.');
+      if (!slot.rows[0]) throw new AppError(404, 'NOT_FOUND', 'Semester slot not found or outside your department scope.');
 
-      const upsert = await tx.query<{ id: string }>(
+      const requirement = await tx.query<{ id: string }>(
         `INSERT INTO credit_requirements (
            name, batch_id, semester_id, batch_semester_id,
            min_approved_activities, require_icrc_certificate, is_active, created_by
-         ) VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7)
-         ON CONFLICT (batch_semester_id)
-         DO UPDATE SET
-           name = EXCLUDED.name,
-           min_approved_activities = EXCLUDED.min_approved_activities,
-           require_icrc_certificate = EXCLUDED.require_icrc_certificate,
-           updated_at = NOW()
+         ) VALUES ('Semester activity minimum', $1, $2, $3, 0, FALSE, FALSE, $4)
+         ON CONFLICT (batch_semester_id) DO UPDATE SET updated_at = NOW()
          RETURNING id`,
-        [
-          input.name,
-          bsRes.rows[0].batch_id,
-          bsRes.rows[0].semester_id,
-          input.batchSemesterId,
-          input.minApprovedActivities,
-          input.requireIcrcCertificate,
-          req.authUser!.id,
-        ],
+        [slot.rows[0].batch_id, slot.rows[0].semester_id, input.batchSemesterId, user.id],
       );
-      const reqId = upsert.rows[0].id;
-
-      if (input.rules !== undefined) {
-        await tx.query(`DELETE FROM credit_requirement_rules WHERE requirement_id = $1`, [reqId]);
-        for (const rule of input.rules) {
-          await tx.query(
-            `INSERT INTO credit_requirement_rules (
-               requirement_id, rule_type, category_id, certificate_type, threshold_value, description
-             ) VALUES ($1, $2, $3, $4, $5, $6)`,
-            [reqId, rule.ruleType, rule.categoryId ?? null, rule.certificateType ?? null, rule.thresholdValue, rule.description],
-          );
-        }
-      }
-
-      const recalculatedCount = await recalculateBatchSemesterEligibility(tx, input.batchSemesterId);
-
+      const version = await tx.query<{ id: string; version_number: number }>(
+        `INSERT INTO credit_requirement_versions (requirement_id, version_number, state, configuration, created_by)
+         SELECT $1, COALESCE(MAX(version_number), 0) + 1, 'DRAFT', $2::jsonb, $3
+         FROM credit_requirement_versions WHERE requirement_id = $1
+         RETURNING id, version_number`,
+        [requirement.rows[0].id, JSON.stringify({ minApprovedActivities: input.minApprovedActivities }), user.id],
+      );
       await recordAuditLog(tx, {
-        actorUserId: req.authUser!.id,
-        action: 'CREDIT_REQUIREMENT_CONFIGURED',
-        entityType: 'credit_requirement',
-        entityId: reqId,
-        metadata: { ...input, recalculatedCount },
-        req,
+        actorUserId: user.id, action: 'CREDIT_REQUIREMENT_DRAFT_SAVED',
+        entityType: 'credit_requirement', entityId: requirement.rows[0].id,
+        metadata: { batchSemesterId: input.batchSemesterId, versionNumber: version.rows[0].version_number }, req,
       });
-
-      return { requirementId: reqId, recalculatedCount };
+      return { requirementId: requirement.rows[0].id, versionId: version.rows[0].id, versionNumber: version.rows[0].version_number };
     });
+    res.status(201).json({ success: true, data: result });
+  }),
+);
 
+eligibilityRouter.post(
+  '/requirements/versions/:versionId/publish',
+  requirePermission(PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES),
+  asyncHandler(async (req, res) => {
+    const versionId = z.string().uuid().parse(req.params.versionId);
+    const user = req.authUser!;
+    const result = await req.db.withTransaction(async (tx) => {
+      const scope = isSuperAdmin(user) ? null : user.departmentIds;
+      const version = await tx.query<{ requirement_id: string; batch_semester_id: string; version_number: number; state: string; configuration: unknown }>(
+        `SELECT version.requirement_id, requirement.batch_semester_id, version.version_number, version.state, version.configuration
+         FROM credit_requirement_versions version
+         JOIN credit_requirements requirement ON requirement.id = version.requirement_id
+         JOIN batch_semesters bs ON bs.id = requirement.batch_semester_id
+         JOIN semesters s ON s.id = bs.semester_id
+         WHERE version.id = $1 AND s.semester_number BETWEEN 1 AND 6
+           AND ($2::uuid[] IS NULL OR EXISTS (
+             SELECT 1 FROM volunteers cohort
+             WHERE (cohort.batch_id = bs.batch_id OR EXISTS (
+               SELECT 1 FROM academic_enrollments ae
+               WHERE ae.volunteer_id = cohort.id AND ae.batch_semester_id = bs.id
+             )) AND cohort.department_id = ANY($2::uuid[])
+           ))`,
+        [versionId, scope],
+      );
+      const draft = version.rows[0];
+      if (!draft) throw new AppError(404, 'NOT_FOUND', 'Draft not found or outside your department scope.');
+      if (draft.state !== 'DRAFT') throw new AppError(409, 'VERSION_ALREADY_PUBLISHED', 'This version is already published.');
+      const newest = await tx.query<{ max_version: number }>(
+        `SELECT MAX(version_number)::int AS max_version FROM credit_requirement_versions WHERE requirement_id = $1`,
+        [draft.requirement_id],
+      );
+      if (newest.rows[0]?.max_version !== draft.version_number) {
+        throw new AppError(409, 'NEWER_DRAFT_EXISTS', 'Save or publish the latest draft version.');
+      }
+      const configuration = draft.configuration && typeof draft.configuration === 'object'
+        ? draft.configuration as { minApprovedActivities?: unknown }
+        : {};
+      const minimum = Number.isInteger(configuration.minApprovedActivities) ? Number(configuration.minApprovedActivities) : 0;
+      const name = 'Semester activity minimum';
+      await tx.query(`UPDATE credit_requirements SET name = $1, min_approved_activities = $2, require_icrc_certificate = FALSE, is_active = TRUE, updated_at = NOW() WHERE id = $3`, [name, minimum, draft.requirement_id]);
+      await tx.query(`UPDATE credit_requirement_versions SET state = 'PUBLISHED', published_at = NOW() WHERE id = $1`, [versionId]);
+      const recalculatedCount = await recalculateBatchSemesterEligibility(tx, draft.batch_semester_id);
+      await recordAuditLog(tx, {
+        actorUserId: user.id, action: 'CREDIT_REQUIREMENT_PUBLISHED',
+        entityType: 'credit_requirement_version', entityId: versionId,
+        metadata: { batchSemesterId: draft.batch_semester_id, versionNumber: draft.version_number, recalculatedCount }, req,
+      });
+      return { versionId, versionNumber: draft.version_number, recalculatedCount };
+    });
     res.json({ success: true, data: result });
   }),
 );

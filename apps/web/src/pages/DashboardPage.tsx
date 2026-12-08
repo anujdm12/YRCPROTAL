@@ -27,7 +27,7 @@ import {
 } from '../components/ui/GlassUI';
 
 export function DashboardPage() {
-  const { user } = useAuth();
+  const { user, volunteerProfile } = useAuth();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -69,6 +69,11 @@ export function DashboardPage() {
             </Link>
           }
         />
+
+        {!volunteerProfile?.blood_connect_onboarding_completed_at && <GlassCard className="flex flex-wrap items-center justify-between gap-3 border border-amber-300/20">
+          <div><h2 className="font-semibold text-white">Blood Connect is optional</h2><p className="mt-1 text-sm text-zinc-400">Choose a blood group and decide whether you want to appear in the voluntary donor directory.</p></div>
+          <Link to="/profile#blood-connect" className={btnSecondaryCls}>Review Blood Connect</Link>
+        </GlassCard>}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Credit Eligibility Card (ELIGIBLE / NOT ELIGIBLE only) */}
@@ -315,9 +320,6 @@ export function DashboardPage() {
                       <span className="text-xs font-mono text-rose-300">
                         {v.activities_completed}/{v.activities_required} acts
                       </span>
-                      <p className="text-[11px] text-zinc-500">
-                        ICRC: {v.certificate_completed ? 'Verified' : 'Pending'}
-                      </p>
                     </div>
                   </div>
                 ))
@@ -421,7 +423,6 @@ export function DashboardPage() {
                   </div>
                   <div className="text-right text-xs">
                     <span className="text-rose-300 font-mono">{v.activities_completed}/{v.activities_required} activities</span>
-                    <p className="text-zinc-500">ICRC: {v.certificate_completed ? 'Verified' : 'Pending'}</p>
                   </div>
                 </div>
               ))

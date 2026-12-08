@@ -10,7 +10,6 @@ const REPORT_LIST = [
   { id: 'event-participation', label: 'Event Participation' },
   { id: 'attendance', label: 'Attendance Report' },
   { id: 'semester-eligibility', label: 'Semester Credit Eligibility' },
-  { id: 'certificate-completion', label: 'Certificate Completion' },
   { id: 'batch-performance', label: 'Batch-wise Performance' },
   { id: 'department-performance', label: 'Department-wise Performance' },
 ];

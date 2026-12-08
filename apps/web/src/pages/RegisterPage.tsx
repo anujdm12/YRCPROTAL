@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ShieldAlert, UserPlus } from 'lucide-react';
+import { BLOOD_GROUPS } from '@yrc/shared';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, api } from '../lib/api';
 import { AmbientBackground, YrcLogo, btnPrimaryCls, inputCls } from '../components/ui/GlassUI';
@@ -34,6 +35,8 @@ export function RegisterPage() {
     batchId: '',
     email: '',
     mobileNumber: '',
+    bloodGroup: '',
+    bloodConnectDonorConsent: '',
     gender: 'PREFER_NOT_TO_SAY',
     password: '',
     confirmPassword: '',
@@ -68,7 +71,12 @@ export function RegisterPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await register({ ...form, batchId: form.batchId || undefined });
+      const { bloodConnectDonorConsent, ...registrationForm } = form;
+      await register({
+        ...registrationForm,
+        batchId: form.batchId || undefined,
+        ...(bloodConnectDonorConsent ? { bloodConnectDonorConsent: bloodConnectDonorConsent === 'yes' } : {}),
+      });
       setSubmitted(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Registration failed.');
@@ -246,6 +254,16 @@ export function RegisterPage() {
                 />
               </div>
             </div>
+
+            <section className="space-y-3 rounded-2xl border border-rose-300/15 bg-rose-500/[.04] p-4" aria-labelledby="registration-blood-connect-title">
+              <div><h2 id="registration-blood-connect-title" className="font-semibold text-white">Blood Connect (optional)</h2><p className="mt-1 text-xs leading-relaxed text-zinc-400">Enter a blood group independently from deciding whether to join the voluntary donor directory. If you opt in, authorized YRC personnel may see your registered phone number to contact you. You can change or withdraw consent later in your profile. Participation is not required for YRC registration.</p></div>
+              <label className="block text-xs text-zinc-300">Blood group<select value={form.bloodGroup} onChange={(event) => setForm({ ...form, bloodGroup: event.target.value })} className={`${inputCls} mt-1`}><option value="">Not provided</option>{BLOOD_GROUPS.map((group) => <option key={group} value={group}>{group === 'UNKNOWN' ? 'Unknown / Prefer not to say' : group}</option>)}</select></label>
+              <fieldset className="space-y-2"><legend className="text-xs text-zinc-300">Would you like to participate in the donor directory?</legend>
+                <label className="flex items-start gap-2 text-xs text-zinc-300"><input type="radio" name="register-blood-consent" checked={form.bloodConnectDonorConsent === 'yes'} onChange={() => setForm({ ...form, bloodConnectDonorConsent: 'yes' })} className="mt-0.5 accent-rose-500" /><span>Yes, I voluntarily agree to be listed.</span></label>
+                <label className="flex items-start gap-2 text-xs text-zinc-300"><input type="radio" name="register-blood-consent" checked={form.bloodConnectDonorConsent === 'no'} onChange={() => setForm({ ...form, bloodConnectDonorConsent: 'no' })} className="mt-0.5 accent-rose-500" /><span>No, do not list me.</span></label>
+              </fieldset>
+              <p className="text-[10px] text-amber-200">No choice is required to submit your YRC application. Blood group does not establish medical eligibility or compatibility.</p>
+            </section>
 
             <div>
               <label className="block text-xs font-medium text-zinc-300 mb-1">

@@ -7,9 +7,9 @@ export async function seedInstitution(db: DbPool): Promise<{ adminSeedState: 'cr
   await runMigrations(db);
 
   const isTest = process.env.NODE_ENV === 'test';
-  const adminEmail = process.env.SEED_SUPER_ADMIN_EMAIL ?? (isTest ? 'admin.test@example.invalid' : '');
-  const adminPassword = process.env.SEED_SUPER_ADMIN_PASSWORD ?? (isTest ? 'test-only-password-123' : '');
-  const adminName = process.env.SEED_SUPER_ADMIN_NAME ?? 'Dr. YRC Institutional Coordinator';
+  const adminEmail = isTest ? 'admin.test@example.invalid' : process.env.SEED_SUPER_ADMIN_EMAIL ?? '';
+  const adminPassword = isTest ? 'test-only-password-123' : process.env.SEED_SUPER_ADMIN_PASSWORD ?? '';
+  const adminName = isTest ? 'Test YRC Institutional Coordinator' : process.env.SEED_SUPER_ADMIN_NAME ?? 'Dr. YRC Institutional Coordinator';
   const resetExistingAdminPassword = process.env.SEED_SUPER_ADMIN_RESET_PASSWORD === 'true';
   if (!adminEmail || !adminPassword) {
     throw new Error('Set SEED_SUPER_ADMIN_EMAIL and SEED_SUPER_ADMIN_PASSWORD before running db:seed.');
@@ -127,17 +127,19 @@ export async function seedInstitution(db: DbPool): Promise<{ adminSeedState: 'cr
           const isCurrent = num === b.currentSem;
           const status = num < b.currentSem ? 'COMPLETED' : isCurrent ? 'ACTIVE' : 'UPCOMING';
           const acadYearStart = b.start + Math.floor((num - 1) / 2);
-          const bsRes = await tx.query<{ id: string }>(
+          const slot = await tx.query<{ id: string }>(
             `INSERT INTO batch_semesters (batch_id, semester_id, academic_year, is_current, status)
              VALUES ($1, $2, $3, $4, $5)
              RETURNING id`,
             [batchId, semId, `${acadYearStart}-${acadYearStart + 1}`, isCurrent, status],
           );
           await tx.query(
-            `INSERT INTO credit_requirements (name, batch_id, semester_id, batch_semester_id, min_approved_activities, require_icrc_certificate, is_default, is_active, created_by)
-             VALUES ($1, $2, $3, $4, 2, TRUE, TRUE, TRUE, $5)
+            `INSERT INTO credit_requirements (
+               name, batch_id, semester_id, batch_semester_id,
+               min_approved_activities, require_icrc_certificate, is_default, is_active, created_by
+             ) VALUES ($1, $2, $3, $4, 0, FALSE, TRUE, FALSE, $5)
              ON CONFLICT (batch_semester_id) DO NOTHING`,
-            [`${b.name} — Sem ${num} Credit Policy`, batchId, semId, bsRes.rows[0].id, adminId],
+            [`${b.name} · Semester ${num} Activity Requirements`, batchId, semId, slot.rows[0].id, adminId],
           );
         }
       }

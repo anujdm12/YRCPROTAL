@@ -8,6 +8,7 @@ import {
   Building2,
   CalendarDays,
   ClipboardCheck,
+  Droplets,
   ChevronLeft,
   ChevronRight,
   Layers,
@@ -17,6 +18,7 @@ import {
   Menu,
   QrCode,
   Settings,
+  SlidersHorizontal,
   ShieldCheck,
   UserCircle2,
   Users,
@@ -27,6 +29,7 @@ import { PERMISSIONS, ROLES } from '@yrc/shared';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../lib/api';
 import { AmbientBackground, YrcLogo } from '../ui/GlassUI';
+import { BloodConnectOnboardingPrompt } from '../BloodConnectOnboardingPrompt';
 
 interface NavItem {
   to: string;
@@ -124,6 +127,18 @@ export function AppShell() {
       show: true,
     },
     {
+      to: '/credit-requirements',
+      label: 'Credit Requirement Management',
+      icon: <SlidersHorizontal className="w-4 h-4" />,
+      show: hasPermission(PERMISSIONS.ELIGIBILITY_CONFIGURE_RULES),
+    },
+    {
+      to: '/blood-connect',
+      label: 'Blood Connect',
+      icon: <Droplets className="w-4 h-4" />,
+      show: hasPermission(PERMISSIONS.BLOOD_CONNECT_VIEW_DIRECTORY),
+    },
+    {
       to: '/announcements',
       label: 'Announcements',
       icon: <Bell className="w-4 h-4" />,
@@ -169,6 +184,7 @@ export function AppShell() {
   return (
     <div className="app-frame min-h-screen flex flex-col">
       <AmbientBackground />
+      <BloodConnectOnboardingPrompt />
 
       {/* Dynamic Island Floating Header */}
       <header className="app-header sticky top-3 z-40 px-3 sm:px-6">
@@ -271,7 +287,7 @@ export function AppShell() {
               const group = item.to === '/dashboard' ? 'Workspace'
                 : ['/departments', '/volunteers', '/convenors'].includes(item.to) ? 'Community'
                 : ['/events', '/attendance', '/qr-scanner'].includes(item.to) ? 'Operations'
-                : ['/batches', '/semesters', '/eligibility'].includes(item.to) ? 'Academic'
+                : ['/batches', '/semesters', '/eligibility', '/credit-requirements'].includes(item.to) ? 'Academic'
                 : ['/announcements', '/reports'].includes(item.to) ? 'Insights'
                 : 'Administration';
               const previous = index > 0 ? navItems[index - 1] : null;

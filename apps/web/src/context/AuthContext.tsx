@@ -22,6 +22,9 @@ interface VolunteerProfileSummary {
   semester_number: number;
   semester_label: string;
   batch_semester_id: string;
+  blood_group: string | null;
+  blood_connect_onboarding_completed_at: string | null;
+  blood_connect_donor_consent: boolean;
 }
 
 interface AuthContextValue {

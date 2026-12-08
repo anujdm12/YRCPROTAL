@@ -21,7 +21,6 @@ const REPORT_TYPES = new Set([
   'event-participation',
   'attendance',
   'semester-eligibility',
-  'certificate-completion',
   'batch-performance',
   'department-performance',
 ]);
@@ -154,12 +153,11 @@ reportsRouter.get(
       rows = q.rows;
     } else if (type === 'semester-eligibility') {
       title = 'Kristu Jayanti University (KJU) — Semester Credit Eligibility Report';
-      columns = ['Registration No', 'Volunteer', 'Department', 'Batch', 'Semester', 'Activities', 'Required', 'ICRC Verified', 'Status'];
+      columns = ['Registration No', 'Volunteer', 'Department', 'Batch', 'Semester', 'Activities', 'Required', 'Status'];
       const q = await req.db.query(
         `SELECT v.registration_number AS "Registration No", v.full_name AS "Volunteer",
                 d.name AS "Department", ab.batch_code AS "Batch", s.label AS "Semester",
                 er.activities_completed AS "Activities", er.activities_required AS "Required",
-                CASE WHEN er.certificate_completed THEN 'YES' ELSE 'NO' END AS "ICRC Verified",
                 er.status AS "Status"
          FROM eligibility_records er
          JOIN volunteers v ON v.id = er.volunteer_id
@@ -170,24 +168,6 @@ reportsRouter.get(
          WHERE er.is_snapshot = FALSE
          ${deptFilterIds ? 'AND v.department_id = ANY($1::uuid[])' : ''}
          ORDER BY d.name, v.full_name`,
-        deptFilterIds ? [deptFilterIds] : [],
-      );
-      rows = q.rows;
-    } else if (type === 'certificate-completion') {
-      title = 'Kristu Jayanti University (KJU) — Certificate Completion Report';
-      columns = ['Registration No', 'Volunteer', 'Department', 'Batch', 'Semester', 'Certificate', 'Type', 'Verification Status'];
-      const q = await req.db.query(
-        `SELECT v.registration_number AS "Registration No", v.full_name AS "Volunteer",
-                d.name AS "Department", ab.batch_code AS "Batch", s.label AS "Semester",
-                c.title AS "Certificate", c.certificate_type AS "Type", c.verification_status AS "Verification Status"
-         FROM certificates c
-         JOIN volunteers v ON v.id = c.volunteer_id
-         JOIN departments d ON d.id = v.department_id
-         JOIN batch_semesters bs ON bs.id = c.batch_semester_id
-         JOIN academic_batches ab ON ab.id = bs.batch_id
-         JOIN semesters s ON s.id = bs.semester_id
-         ${deptFilterIds ? 'WHERE v.department_id = ANY($1::uuid[])' : ''}
-         ORDER BY c.submitted_at DESC`,
         deptFilterIds ? [deptFilterIds] : [],
       );
       rows = q.rows;

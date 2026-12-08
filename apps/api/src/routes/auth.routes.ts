@@ -184,8 +184,9 @@ authRouter.post(
         `INSERT INTO volunteer_applications (
            full_name, date_of_birth, gender, registration_number, department_id,
            course, batch_id, batch_semester_id, email, mobile_number, password_hash,
-           terms_accepted_at, status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), 'PENDING_APPROVAL')
+           terms_accepted_at, status, blood_group, blood_connect_donor_consent,
+           blood_connect_consent_answered_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), 'PENDING_APPROVAL', $12, $13, $14)
          RETURNING id`,
         [
           input.fullName,
@@ -199,6 +200,9 @@ authRouter.post(
           email,
           mobileNumber,
           passwordHash,
+          input.bloodGroup ?? null,
+          input.bloodConnectDonorConsent === true,
+          input.bloodConnectDonorConsent === undefined ? null : new Date(),
         ],
       );
       const id = applicationRes.rows[0].id;
@@ -291,6 +295,10 @@ authRouter.get(
       const vRes = await req.db.query(
         `SELECT v.id, v.full_name, v.registration_number, v.course, v.email, v.mobile_number,
                 v.gender, v.qr_token, v.account_status, v.registered_at,
+                v.blood_group, v.blood_connect_onboarding_completed_at,
+                v.blood_connect_donor_consent, v.blood_connect_consent_at,
+                v.blood_connect_availability, v.blood_connect_availability_confirmed_at,
+                v.last_blood_donation_date,
                 d.id AS department_id, d.name AS department_name, d.code AS department_code,
                 ab.id AS batch_id, ab.batch_code, ab.name AS batch_name,
                 s.id AS semester_id, s.semester_number, s.label AS semester_label,

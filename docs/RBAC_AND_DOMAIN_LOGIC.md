@@ -41,8 +41,6 @@ Every API route enforces:
 | `attendance:scan_qr` | YES | YES (own dept/assigned event) | YES (own dept/assigned event) | YES (own dept/assigned event) | NO |
 | `attendance:manual_mark` | YES | YES | YES | YES | NO |
 | `attendance:correct_audit` | YES | YES (own dept) | NO | NO | NO |
-| `certificates:submit` | NO | NO | NO | NO | YES |
-| `certificates:verify` | YES | YES (own dept) | YES (own dept) | NO | NO |
 | `eligibility:configure_rules` | YES | YES (where authorized/dept) | NO | NO | NO |
 | `eligibility:view_breakdown` | YES | YES (own dept) | YES (own dept) | YES (own dept) | NO |
 | `eligibility:view_own` | YES | YES | YES | YES | YES (`ELIGIBLE` / `NOT_ELIGIBLE` only) |

@@ -17,7 +17,7 @@
   - Batches, semesters, progression & enrollment history
   - Events, dynamic categories & batch-semester mapping
   - QR & manual attendance with duplicate prevention & audit logs
-  - Certificate verification & configurable credit eligibility engine
+  - Semester-versioned activity requirements & dynamic credit eligibility engine
   - Scoped announcements & notifications
   - Role-scoped reports (CSV/XLSX/PDF data endpoints) & system settings
 
