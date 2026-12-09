@@ -52,6 +52,10 @@ export function AppShell() {
   const [unreadAnnouncements, setUnreadAnnouncements] = useState(0);
 
   useEffect(() => {
+    setBloodContactConsent(volunteerProfile?.blood_connect_contact_consent ?? false);
+  }, [volunteerProfile?.id, volunteerProfile?.blood_connect_contact_consent]);
+
+  useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
 
