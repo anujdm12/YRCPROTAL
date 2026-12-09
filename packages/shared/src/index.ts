@@ -70,6 +70,7 @@ export const selfRegisterVolunteerSchema = z.object({
   mobileNumber: mobileNumberSchema,
   gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
   bloodGroup: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'UNKNOWN']),
+  bloodConnectContactConsent: z.boolean().default(false),
   password: z.string().min(8, 'Password must be at least 8 characters').max(128),
   confirmPassword: z.string().min(8).max(128),
   termsAccepted: z.literal(true),
