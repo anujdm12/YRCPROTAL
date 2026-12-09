@@ -11,6 +11,7 @@ interface VolunteerProfileSummary {
   mobile_number: string;
   gender: string | null;
   blood_group: string | null;
+  blood_connect_contact_consent: boolean;
   qr_token: string;
   account_status: string;
   department_id: string;
