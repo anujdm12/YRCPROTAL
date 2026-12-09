@@ -10,6 +10,7 @@ interface VolunteerProfileSummary {
   email: string;
   mobile_number: string;
   gender: string | null;
+  blood_group: string | null;
   qr_token: string;
   account_status: string;
   department_id: string;
