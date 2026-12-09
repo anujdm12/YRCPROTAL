@@ -183,9 +183,9 @@ authRouter.post(
       const applicationRes = await tx.query<{ id: string }>(
         `INSERT INTO volunteer_applications (
            full_name, date_of_birth, gender, registration_number, department_id,
-           course, batch_id, batch_semester_id, email, mobile_number, password_hash,
+           course, batch_id, batch_semester_id, email, mobile_number, blood_group, password_hash,
            terms_accepted_at, status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), 'PENDING_APPROVAL')
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), 'PENDING_APPROVAL')
          RETURNING id`,
         [
           input.fullName,
@@ -198,6 +198,7 @@ authRouter.post(
           currentBatchSemester.batch_semester_id,
           email,
           mobileNumber,
+          input.bloodGroup,
           passwordHash,
         ],
       );
@@ -290,7 +291,7 @@ authRouter.get(
     if (req.authUser?.volunteerId) {
       const vRes = await req.db.query(
         `SELECT v.id, v.full_name, v.registration_number, v.course, v.email, v.mobile_number,
-                v.gender, v.qr_token, v.account_status, v.registered_at,
+                v.gender, v.blood_group, v.qr_token, v.account_status, v.registered_at,
                 d.id AS department_id, d.name AS department_name, d.code AS department_code,
                 ab.id AS batch_id, ab.batch_code, ab.name AS batch_name,
                 s.id AS semester_id, s.semester_number, s.label AS semester_label,
@@ -384,6 +385,7 @@ authRouter.patch(
         mobileNumber: z.string().trim().min(10).max(20).optional(),
         course: z.string().trim().min(2).max(120).optional(),
         gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
+        bloodGroup: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'UNKNOWN']).optional(),
       })
       .parse(req.body);
 
@@ -418,7 +420,8 @@ authRouter.patch(
           params.push(input.gender);
           updates.push(`gender = $${params.length}`);
         }
-        if (input.course) { params.push(input.course); updates.push(`course = $${params.length}`); }
+        if (input.course) { params.push(input.course); updates.push(`course = ${params.length}`); }
+        if (input.bloodGroup) { params.push(input.bloodGroup); updates.push(`blood_group = ${params.length}`); }
         if (updates.length > 0) {
           params.push(req.authUser!.volunteerId);
           await tx.query(
