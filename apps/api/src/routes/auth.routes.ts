@@ -183,9 +183,9 @@ authRouter.post(
       const applicationRes = await tx.query<{ id: string }>(
         `INSERT INTO volunteer_applications (
            full_name, date_of_birth, gender, registration_number, department_id,
-           course, batch_id, batch_semester_id, email, mobile_number, blood_group, password_hash,
+           course, batch_id, batch_semester_id, email, mobile_number, blood_group, blood_connect_contact_consent, password_hash,
            terms_accepted_at, status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), 'PENDING_APPROVAL')
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), 'PENDING_APPROVAL')
          RETURNING id`,
         [
           input.fullName,
@@ -199,6 +199,7 @@ authRouter.post(
           email,
           mobileNumber,
           input.bloodGroup,
+          input.bloodConnectContactConsent,
           passwordHash,
         ],
       );
@@ -386,6 +387,7 @@ authRouter.patch(
         course: z.string().trim().min(2).max(120).optional(),
         gender: z.enum(['FEMALE', 'MALE', 'NON_BINARY', 'PREFER_NOT_TO_SAY']).optional(),
         bloodGroup: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'UNKNOWN']).optional(),
+        bloodConnectContactConsent: z.boolean().optional(),
       })
       .parse(req.body);
 
