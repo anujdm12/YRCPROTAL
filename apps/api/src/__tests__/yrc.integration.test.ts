@@ -550,6 +550,103 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(csCsv.text).not.toContain('27BCOM205');
   });
 
+  it('4b. Blood Connect enforces consent, department scope, revocation, and approval transfer', async () => {
+    await db.query(
+      `UPDATE volunteers
+       SET blood_group = 'O+', blood_connect_contact_consent = TRUE
+       WHERE id = $1`,
+      [vol2026Id],
+    );
+    await db.query(
+      `UPDATE volunteers
+       SET blood_group = 'AB+', blood_connect_contact_consent = FALSE
+       WHERE id = $1`,
+      [vol2027Id],
+    );
+
+    const initialDirectory = await client.get('/api/v1/volunteers/blood-connect', superAdminToken);
+    expect(initialDirectory.status).toBe(200);
+    expect(initialDirectory.body.data).toHaveLength(1);
+    expect(initialDirectory.body.data[0]).toMatchObject({
+      registration_number: '26BCAA101',
+      blood_group: 'O+',
+      mobile_number: expect.any(String),
+    });
+
+    const departmentDirectory = await client.get('/api/v1/volunteers/blood-connect', csAdminToken);
+    expect(departmentDirectory.status).toBe(200);
+    expect(departmentDirectory.body.data.map((row: { registration_number: string }) => row.registration_number))
+      .toEqual(['26BCAA101']);
+    expect((await client.get(
+      `/api/v1/volunteers/blood-connect?departmentId=${commDeptId}`,
+      csAdminToken,
+    )).status).toBe(403);
+
+    const filtered = await client.get('/api/v1/volunteers/blood-connect?bloodGroup=O+', superAdminToken);
+    expect(filtered.body.data.map((row: { registration_number: string }) => row.registration_number))
+      .toEqual(['26BCAA101']);
+
+    const revoked = await client.patch('/api/v1/auth/profile', {
+      bloodConnectContactConsent: false,
+    }, vol2026Token);
+    expect(revoked.status).toBe(200);
+    const afterRevocation = await client.get('/api/v1/volunteers/blood-connect', superAdminToken);
+    expect(afterRevocation.body.data).toHaveLength(0);
+
+    const registration = await client.post('/api/v1/auth/register', {
+      fullName: 'Blood Connect Approval Test',
+      dateOfBirth: '2005-05-05',
+      registrationNumber: '26BCAA901',
+      departmentId: csDeptId,
+      course: 'BCA',
+      batchId: batch2026Id,
+      email: 'blood.connect.approval@kristujayanti.com',
+      mobileNumber: '9876500901',
+      password: 'Volunteer@123',
+      confirmPassword: 'Volunteer@123',
+      termsAccepted: true,
+      bloodGroup: 'B+',
+      bloodConnectContactConsent: true,
+    });
+    expect(registration.status).toBe(201);
+
+    const pending = await db.query<{
+      blood_group: string;
+      blood_connect_contact_consent: boolean;
+    }>(
+      `SELECT blood_group, blood_connect_contact_consent
+       FROM volunteer_applications WHERE id = $1`,
+      [registration.body.data.applicationId],
+    );
+    expect(pending.rows[0]).toMatchObject({
+      blood_group: 'B+',
+      blood_connect_contact_consent: true,
+    });
+
+    const approval = await client.post(
+      `/api/v1/volunteers/registrations/${registration.body.data.applicationId}/decision`,
+      { action: 'approve', emailOwnershipVerified: true },
+      superAdminToken,
+    );
+    expect(approval.status).toBe(200);
+
+    const approved = await db.query<{
+      blood_group: string;
+      blood_connect_contact_consent: boolean;
+    }>(
+      `SELECT blood_group, blood_connect_contact_consent
+       FROM volunteers WHERE registration_number = '26BCAA901'`,
+    );
+    expect(approved.rows[0]).toMatchObject({
+      blood_group: 'B+',
+      blood_connect_contact_consent: true,
+    });
+
+    const afterApproval = await client.get('/api/v1/volunteers/blood-connect?bloodGroup=B+', superAdminToken);
+    expect(afterApproval.body.data.map((row: { registration_number: string }) => row.registration_number))
+      .toContain('26BCAA901');
+  });
+
   it('4a. Reconsideration conflicts when another active application reused the details', async () => {
     const applicationDetails = {
       fullName: 'Reconsideration Conflict',
