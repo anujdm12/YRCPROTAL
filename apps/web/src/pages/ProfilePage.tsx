@@ -17,6 +17,7 @@ export function ProfilePage() {
   const [mobileNumber, setMobileNumber] = useState(volunteerProfile?.mobile_number ?? user?.mobileNumber ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
   const [course, setCourse] = useState(volunteerProfile?.course ?? '');
+  const [bloodGroup, setBloodGroup] = useState(volunteerProfile?.blood_group ?? 'UNKNOWN');
   const [editing, setEditing] = useState(false);
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '' });
   const [message, setMessage] = useState<string | null>(null);
@@ -31,7 +32,7 @@ export function ProfilePage() {
         fullName,
         email,
         mobileNumber,
-        ...(volunteerProfile ? { course } : {}),
+        ...(volunteerProfile ? { course, bloodGroup } : {}),
       });
       await refreshUser();
       setEditing(false);
@@ -94,7 +95,13 @@ export function ProfilePage() {
             </div>
             <label className="block text-xs text-zinc-300">Email address<input required type="email" disabled={!editing} value={email} onChange={(e) => setEmail(e.target.value)} className={`${inputCls} mt-1`} /></label>
             {volunteerProfile && <label className="block text-xs text-zinc-300">Course<input required disabled={!editing} value={course} onChange={(e) => setCourse(e.target.value)} className={`${inputCls} mt-1`} /></label>}
-            {editing ? <div className="flex gap-2"><button type="submit" className={btnPrimaryCls}><Save className="w-4 h-4" /> Save Changes</button><button type="button" className={btnSecondaryCls} onClick={() => { setFullName(user?.fullName ?? ''); setEmail(user?.email ?? ''); setMobileNumber(volunteerProfile?.mobile_number ?? ''); setCourse(volunteerProfile?.course ?? ''); setEditing(false); }}>Cancel</button></div> : <button type="button" className={btnPrimaryCls} onClick={() => setEditing(true)}>Edit Profile</button>}
+            {volunteerProfile && <label className="block text-xs text-zinc-300">Blood Group
+              <select disabled={!editing} value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)} className={`${inputCls} mt-1`}>
+                <option value="UNKNOWN" className="bg-zinc-900">Not known / Not tested</option>
+                {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((group) => <option key={group} value={group} className="bg-zinc-900">{group}</option>)}
+              </select>
+            </label>}
+            {editing ? <div className="flex gap-2"><button type="submit" className={btnPrimaryCls}><Save className="w-4 h-4" /> Save Changes</button><button type="button" className={btnSecondaryCls} onClick={() => { setFullName(user?.fullName ?? ''); setEmail(user?.email ?? ''); setMobileNumber(volunteerProfile?.mobile_number ?? ''); setCourse(volunteerProfile?.course ?? ''); setBloodGroup(volunteerProfile?.blood_group ?? 'UNKNOWN'); setEditing(false); }}>Cancel</button></div> : <button type="button" className={btnPrimaryCls} onClick={() => setEditing(true)}>Edit Profile</button>}
           </form>
 
           <form onSubmit={handlePasswordChange} className="pt-5 border-t border-white/10 space-y-4">
