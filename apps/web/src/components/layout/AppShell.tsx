@@ -13,6 +13,7 @@ import {
   Layers,
   LayoutDashboard,
   KeyRound,
+  HeartPulse,
   LogOut,
   Menu,
   QrCode,
@@ -90,6 +91,12 @@ export function AppShell() {
       to: '/volunteers',
       label: 'Volunteers',
       icon: <Users className="w-4 h-4" />,
+      show: hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_ALL) || hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_DEPT),
+    },
+    {
+      to: '/blood-connect',
+      label: 'Blood Connect',
+      icon: <HeartPulse className="w-4 h-4" />,
       show: hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_ALL) || hasPermission(PERMISSIONS.VOLUNTEERS_VIEW_DEPT),
     },
     {
