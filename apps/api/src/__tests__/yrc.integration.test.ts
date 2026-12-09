@@ -130,7 +130,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
     expect(res.status).toBe(200);
     expect(res.body.data.institution).toBe('Kristu Jayanti University (KJU), Bengaluru');
     expect(res.body.data.system).toBe('YRC SYS 2.0');
-    expect(res.body.data.databaseSchema).toBe('015_profile_and_credit_requirement_versions.sql');
+    expect(res.body.data.databaseSchema).toBe('016_blood_connect_blood_groups.sql');
   });
 
   it('1a. Same-origin cookie requests pass CSRF checks even when the origin is not configured explicitly', async () => {
