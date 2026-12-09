@@ -35,6 +35,7 @@ export function RegisterPage() {
     email: '',
     mobileNumber: '',
     gender: 'PREFER_NOT_TO_SAY',
+    bloodGroup: 'UNKNOWN',
     password: '',
     confirmPassword: '',
     termsAccepted: false,
@@ -222,6 +223,21 @@ export function RegisterPage() {
                   <option value="NON_BINARY" className="bg-zinc-900">Non-Binary</option>
                   <option value="PREFER_NOT_TO_SAY" className="bg-zinc-900">Prefer not to say</option>
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-300 mb-1">Blood Group *</label>
+                <select
+                  required
+                  value={form.bloodGroup}
+                  onChange={(e) => setForm({ ...form, bloodGroup: e.target.value })}
+                  className={inputCls}
+                >
+                  <option value="UNKNOWN" className="bg-zinc-900">Not known / Not tested</option>
+                  {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((group) => (
+                    <option key={group} value={group} className="bg-zinc-900">{group}</option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[10px] text-zinc-500">Choose UNKNOWN if you have not confirmed your blood group.</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1">Email *</label>
