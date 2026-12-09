@@ -1745,7 +1745,19 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
 
   it('4b. Blood Connect enforces consent, department scope, revocation, and approval transfer', async () => {
     // This test creates an approved volunteer, so run it last to avoid changing earlier report totals.
+    // Test 8i deactivates this account and increments token_version; restore both sides
+    // of the fixture and log in again so the profile request uses a current active session.
     await db.query(`UPDATE volunteers SET account_status = 'ACTIVE' WHERE id = $1`, [vol2026Id]);
+    await db.query(
+      `UPDATE users SET status = 'ACTIVE' WHERE id = (SELECT user_id FROM volunteers WHERE id = $1)`,
+      [vol2026Id],
+    );
+    const bloodConnectLogin = await client.post('/api/v1/auth/login', {
+      email: 'ananya.26bcaa101@kristujayanti.com',
+      password: 'Volunteer@123',
+    });
+    expect(bloodConnectLogin.status).toBe(200);
+    vol2026Token = bloodConnectLogin.body.data.accessToken;
     await db.query(
       `UPDATE volunteers
        SET blood_group = 'O+', blood_connect_contact_consent = TRUE
