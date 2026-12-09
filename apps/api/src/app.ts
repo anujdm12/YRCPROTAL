@@ -153,7 +153,7 @@ export function createApp(db: DbPool, options?: { disableRateLimit?: boolean }) 
       await req.db.query('SELECT 1');
       // Keep this in sync with the latest schema required by authentication.
       // loadAuthenticatedUser selects users.mobile_number, introduced in 015.
-      const requiredMigration = '015_profile_and_credit_requirement_versions.sql';
+      const requiredMigration = '016_blood_connect_blood_groups.sql';
       const migration = await req.db.query<{ filename: string }>(
         `SELECT filename FROM schema_migrations WHERE filename = $1 LIMIT 1`,
         [requiredMigration],
