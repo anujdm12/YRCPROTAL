@@ -109,31 +109,31 @@ volunteersRouter.get(
     if (!isSuperAdmin(user)) {
       if (user.departmentIds.length === 0) return res.json({ success: true, data: [] });
       params.push(user.departmentIds);
-      where.push(`v.department_id = ANY(${params.length}::uuid[])`);
+      where.push(`v.department_id = ANY($${params.length}::uuid[])`);
     }
     const search = String(req.query.search ?? '').trim();
     if (search) {
       params.push(`%${search}%`);
-      where.push(`(v.full_name ILIKE ${params.length} OR v.registration_number ILIKE ${params.length} OR v.mobile_number ILIKE ${params.length} OR v.department_id IN (SELECT id FROM departments WHERE name ILIKE ${params.length}))`);
+      where.push(`(v.full_name ILIKE $${params.length} OR v.registration_number ILIKE $${params.length} OR v.mobile_number ILIKE $${params.length} OR v.department_id IN (SELECT id FROM departments WHERE name ILIKE $${params.length}))`);
     }
     const bloodGroup = String(req.query.bloodGroup ?? '').trim();
     if (bloodGroup && bloodGroup !== 'ALL') {
       if (bloodGroup === 'UNKNOWN') where.push("(v.blood_group IS NULL OR v.blood_group = 'UNKNOWN')");
       else {
         params.push(bloodGroup);
-        where.push(`v.blood_group = ${params.length}`);
+        where.push(`v.blood_group = $${params.length}`);
       }
     }
     const departmentId = String(req.query.departmentId ?? '').trim();
     if (departmentId) {
       if (!isSuperAdmin(user)) assertDepartmentAccess(user, departmentId);
       params.push(departmentId);
-      where.push(`v.department_id = ${params.length}`);
+      where.push(`v.department_id = $${params.length}`);
     }
     const batchId = String(req.query.batchId ?? '').trim();
     if (batchId) {
       params.push(batchId);
-      where.push(`v.batch_id = ${params.length}`);
+      where.push(`v.batch_id = $${params.length}`);
     }
     const result = await req.db.query(
       `SELECT v.id, v.full_name, v.registration_number, v.mobile_number,
