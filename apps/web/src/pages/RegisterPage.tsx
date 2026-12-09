@@ -36,6 +36,7 @@ export function RegisterPage() {
     mobileNumber: '',
     gender: 'PREFER_NOT_TO_SAY',
     bloodGroup: 'UNKNOWN',
+    bloodConnectContactConsent: false,
     password: '',
     confirmPassword: '',
     termsAccepted: false,
@@ -262,6 +263,11 @@ export function RegisterPage() {
                 />
               </div>
             </div>
+
+            <label className="flex items-start gap-2 text-xs text-zinc-300">
+              <input type="checkbox" checked={form.bloodConnectContactConsent} onChange={(e) => setForm({ ...form, bloodConnectContactConsent: e.target.checked })} className="mt-0.5 accent-rose-500" />
+              <span>I agree to let authorized YRC coordinators view my phone number in Blood Connect for genuine blood-request coordination. This is optional and does not commit me to donating blood.</span>
+            </label>
 
             <div>
               <label className="block text-xs font-medium text-zinc-300 mb-1">
