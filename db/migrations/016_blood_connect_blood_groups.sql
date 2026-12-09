@@ -21,3 +21,10 @@ ALTER TABLE volunteer_applications
 CREATE INDEX IF NOT EXISTS idx_volunteers_blood_group_department
   ON volunteers (blood_group, department_id)
   WHERE account_status = 'ACTIVE' AND blood_group IS NOT NULL;
+
+-- Contact-directory visibility requires an explicit student choice.
+ALTER TABLE volunteers
+  ADD COLUMN IF NOT EXISTS blood_connect_contact_consent BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE volunteer_applications
+  ADD COLUMN IF NOT EXISTS blood_connect_contact_consent BOOLEAN NOT NULL DEFAULT FALSE;
