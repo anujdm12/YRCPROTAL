@@ -18,6 +18,7 @@ export function ProfilePage() {
   const [email, setEmail] = useState(user?.email ?? '');
   const [course, setCourse] = useState(volunteerProfile?.course ?? '');
   const [bloodGroup, setBloodGroup] = useState(volunteerProfile?.blood_group ?? 'UNKNOWN');
+  const [bloodConnectContactConsent, setBloodConnectContactConsent] = useState(volunteerProfile?.blood_connect_contact_consent ?? false);
   const [editing, setEditing] = useState(false);
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '' });
   const [message, setMessage] = useState<string | null>(null);
@@ -32,7 +33,7 @@ export function ProfilePage() {
         fullName,
         email,
         mobileNumber,
-        ...(volunteerProfile ? { course, bloodGroup } : {}),
+        ...(volunteerProfile ? { course, bloodGroup, bloodConnectContactConsent } : {}),
       });
       await refreshUser();
       setEditing(false);
@@ -101,7 +102,11 @@ export function ProfilePage() {
                 {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((group) => <option key={group} value={group} className="bg-zinc-900">{group}</option>)}
               </select>
             </label>}
-            {editing ? <div className="flex gap-2"><button type="submit" className={btnPrimaryCls}><Save className="w-4 h-4" /> Save Changes</button><button type="button" className={btnSecondaryCls} onClick={() => { setFullName(user?.fullName ?? ''); setEmail(user?.email ?? ''); setMobileNumber(volunteerProfile?.mobile_number ?? ''); setCourse(volunteerProfile?.course ?? ''); setBloodGroup(volunteerProfile?.blood_group ?? 'UNKNOWN'); setEditing(false); }}>Cancel</button></div> : <button type="button" className={btnPrimaryCls} onClick={() => setEditing(true)}>Edit Profile</button>}
+            {volunteerProfile && <label className="flex items-start gap-2 text-xs text-zinc-300">
+              <input type="checkbox" disabled={!editing} checked={bloodConnectContactConsent} onChange={(e) => setBloodConnectContactConsent(e.target.checked)} className="mt-0.5 accent-rose-500" />
+              <span>Allow authorized YRC coordinators to view my phone number in Blood Connect for genuine blood requests. Optional; this does not commit me to donating.</span>
+            </label>}
+            {editing ? <div className="flex gap-2"><button type="submit" className={btnPrimaryCls}><Save className="w-4 h-4" /> Save Changes</button><button type="button" className={btnSecondaryCls} onClick={() => { setFullName(user?.fullName ?? ''); setEmail(user?.email ?? ''); setMobileNumber(volunteerProfile?.mobile_number ?? ''); setCourse(volunteerProfile?.course ?? ''); setBloodGroup(volunteerProfile?.blood_group ?? 'UNKNOWN'); setBloodConnectContactConsent(volunteerProfile?.blood_connect_contact_consent ?? false); setEditing(false); }}>Cancel</button></div> : <button type="button" className={btnPrimaryCls} onClick={() => setEditing(true)}>Edit Profile</button>}
           </form>
 
           <form onSubmit={handlePasswordChange} className="pt-5 border-t border-white/10 space-y-4">
