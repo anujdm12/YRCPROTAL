@@ -10,7 +10,7 @@ ALTER TABLE volunteers
   CHECK (blood_group IS NULL OR blood_group IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'UNKNOWN'));
 
 ALTER TABLE volunteer_applications
-  ADD COLUMN IF NOT EXISTS blood_group VARCHAR(3);
+  ADD COLUMN IF NOT EXISTS blood_group VARCHAR(8);
 
 ALTER TABLE volunteer_applications
   DROP CONSTRAINT IF EXISTS volunteer_applications_blood_group_check;
