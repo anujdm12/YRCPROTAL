@@ -292,7 +292,7 @@ authRouter.get(
     if (req.authUser?.volunteerId) {
       const vRes = await req.db.query(
         `SELECT v.id, v.full_name, v.registration_number, v.course, v.email, v.mobile_number,
-                v.gender, v.blood_group, v.qr_token, v.account_status, v.registered_at,
+                v.gender, v.blood_group, v.blood_connect_contact_consent, v.qr_token, v.account_status, v.registered_at,
                 d.id AS department_id, d.name AS department_name, d.code AS department_code,
                 ab.id AS batch_id, ab.batch_code, ab.name AS batch_name,
                 s.id AS semester_id, s.semester_number, s.label AS semester_label,
