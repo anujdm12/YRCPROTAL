@@ -423,8 +423,8 @@ authRouter.patch(
           updates.push(`gender = $${params.length}`);
         }
         if (input.course) { params.push(input.course); updates.push(`course = $${params.length}`); }
-        if (input.bloodGroup) { params.push(input.bloodGroup); updates.push(`blood_group = ${params.length}`); }
-        if (input.bloodConnectContactConsent !== undefined) { params.push(input.bloodConnectContactConsent); updates.push(`blood_connect_contact_consent = ${params.length}`); }
+        if (input.bloodGroup) { params.push(input.bloodGroup); updates.push(`blood_group = $${params.length}`); }
+        if (input.bloodConnectContactConsent !== undefined) { params.push(input.bloodConnectContactConsent); updates.push(`blood_connect_contact_consent = $${params.length}`); }
         if (updates.length > 0) {
           params.push(req.authUser!.volunteerId);
           await tx.query(
