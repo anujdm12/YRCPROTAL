@@ -1,7 +1,7 @@
 -- Blood Connect: store blood group on the existing student and application records.
 -- No duplicate donor/student table is introduced.
 ALTER TABLE volunteers
-  ADD COLUMN IF NOT EXISTS blood_group VARCHAR(3);
+  ADD COLUMN IF NOT EXISTS blood_group VARCHAR(8);
 
 ALTER TABLE volunteers
   DROP CONSTRAINT IF EXISTS volunteers_blood_group_check;
