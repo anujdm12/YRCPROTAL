@@ -422,8 +422,8 @@ authRouter.patch(
           params.push(input.gender);
           updates.push(`gender = $${params.length}`);
         }
-        if (input.course) { params.push(input.course); updates.push(`course = ${params.length}`); }
-        if (input.bloodGroup) { params.push(input.bloodGroup); updates.push(`blood_group = ${params.length}`); }
+        if (input.course) { params.push(input.course); updates.push(`course = $${params.length}`); }
+        if (input.bloodGroup) { params.push(input.bloodGroup); updates.push(`blood_group = $${params.length}`); }
         if (updates.length > 0) {
           params.push(req.authUser!.volunteerId);
           await tx.query(
