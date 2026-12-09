@@ -582,7 +582,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       csAdminToken,
     )).status).toBe(403);
 
-    const filtered = await client.get('/api/v1/volunteers/blood-connect?bloodGroup=O+', superAdminToken);
+    const filtered = await client.get('/api/v1/volunteers/blood-connect?bloodGroup=O%2B', superAdminToken);
     expect(filtered.body.data.map((row: { registration_number: string }) => row.registration_number))
       .toEqual(['26BCAA101']);
 
@@ -642,7 +642,7 @@ describe('YRC SYS 2.0 — Kristu Jayanti University (KJU) End-to-End Backend Sui
       blood_connect_contact_consent: true,
     });
 
-    const afterApproval = await client.get('/api/v1/volunteers/blood-connect?bloodGroup=B+', superAdminToken);
+    const afterApproval = await client.get('/api/v1/volunteers/blood-connect?bloodGroup=B%2B', superAdminToken);
     expect(afterApproval.body.data.map((row: { registration_number: string }) => row.registration_number))
       .toContain('26BCAA901');
   });
